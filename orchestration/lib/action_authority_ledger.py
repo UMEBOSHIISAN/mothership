@@ -575,7 +575,9 @@ def consume_action(
         action = typing.cast(dict[str, object], approval["action"])
         if action["action_id"] != action_id or approval["action_sha256"] != action_sha256:
             raise ApprovalMismatchError("action binding differs from approval")
-        if "expected_base_sha" not in typing.cast(dict[str, object], action["execution_parameters"]):
+        if action["operation"] == "github.merge_pr" and "expected_base_sha" not in typing.cast(
+            dict[str, object], action["execution_parameters"]
+        ):
             raise action_authority.MalformedActionError(
                 "historical merge action cannot be consumed by this runtime"
             )

@@ -1,4 +1,4 @@
-"""Independent, bounded GitHub read-back verification for merge actions."""
+"""Independent, bounded GitHub read-back verification for Core actions."""
 
 from __future__ import annotations
 
@@ -24,6 +24,8 @@ from . import public_observation
 
 _INVALID = "invalid GitHub read-back verification input"
 _VERSION = "github-merge-readback.v0"
+_PUSH_VERSION = "github-push-readback.v0"
+_CREATE_PR_VERSION = "github-create-pr-readback.v0"
 _SHA = re.compile(r"^[0-9a-f]{40}$")
 _DIGEST = re.compile(r"^[0-9a-f]{64}$")
 _UTC = re.compile(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$")
@@ -67,6 +69,14 @@ _REASON_EXPLANATIONS = {
     "base_sha_mismatch": "merge commit first parent differed from the frozen base commit.",
     "merge_confirmed": "merge commit had the requested two-parent topology.",
     "clock_rollback": "observation time moved backwards.",
+    "branch_head_confirmed": "branch ref matched the frozen head commit.",
+    "branch_head_mismatch": "branch ref differed from the frozen head commit.",
+    "invalid_branch_observation": "branch ref observation was invalid or unavailable.",
+    "pull_request_confirmed": "pull request matched the frozen head commit and content hash.",
+    "pull_request_mismatch": "pull request head differed from the frozen head commit.",
+    "content_hash_mismatch": "pull request title/body hash differed from the frozen hash.",
+    "no_matching_pull_request": "no pull request existed for the frozen branches.",
+    "invalid_pull_request_observation": "pull request list observation was invalid or unavailable.",
 }
 
 
@@ -741,4 +751,445 @@ def verify_recorded_merge_pr(
     )
 
 
-__all__ = ["verify_merge_pr", "verify_recorded_merge_pr"]
+def _observe_state_readback(
+    *,
+    action: dict[str, object],
+    digest: str,
+    receipt_value: dict[str, object],
+    receipt_digest: str,
+    receipt_finished: datetime.datetime,
+    opener,
+    version: str,
+    initial_state: dict[str, object],
+    classify,
+) -> dict[str, object]:
+    """Shared bounded read-back driver for the state-based profiles.
+
+    Unlike the merge profile, push and create_pr verification is state
+    based: git refs and pull request lists carry no trustworthy per-attempt
+    timestamps, so attribution windows do not apply.  The receipt-finished
+    guard and the clock-rollback rule still apply unchanged.
+    """
+
+    evidence: dict[str, object] = {
+        "version": version,
+        "action_id": action["action_id"],
+        "action_sha256": digest,
+        "transport": "injected" if opener is not None else "default_tokenless",
+        "observations": [],
+        "state": initial_state,
+        "reason": "readback_started",
+    }
+    now = _utc_now()
+    if now < receipt_finished:
+        evidence["reason"] = "receipt_not_finished"
+        return _bundle(
+            action=action, digest=digest, receipt=receipt_value, receipt_digest=receipt_digest,
+            evidence=evidence, status="UNKNOWN", reason="receipt_not_finished", observed_at=now,
+        )
+
+    adapter = GitHubObservationAdapter(token=None, opener=opener)
+    prior_time = now
+    timing_invalid = False
+
+    def finalize(status: str, reason: str) -> dict[str, object]:
+        nonlocal timing_invalid
+        observed_at = _utc_now()
+        if observed_at < prior_time:
+            timing_invalid = True
+        if timing_invalid:
+            status = "UNKNOWN"
+            reason = "clock_rollback"
+        evidence["reason"] = reason
+        return _bundle(
+            action=action,
+            digest=digest,
+            receipt=receipt_value,
+            receipt_digest=receipt_digest,
+            evidence=evidence,
+            status=status,
+            reason=reason,
+            observed_at=observed_at,
+        )
+
+    def observe(endpoint: str, operation):
+        nonlocal prior_time, timing_invalid
+        started = _utc_now()
+        if started < prior_time:
+            timing_invalid = True
+        try:
+            return_value = operation()
+        except Exception:
+            return_value = None
+        finished = _utc_now()
+        if finished < started or finished < prior_time:
+            timing_invalid = True
+        prior_time = finished
+        evidence["observations"].append(
+            {"endpoint": endpoint, "started_at": _format_utc(started), "finished_at": _format_utc(finished)}
+        )
+        return return_value
+
+    status, reason = classify(adapter, observe, evidence)
+    return finalize(status, reason)
+
+
+def _prepare_push_target(action: dict[str, object]) -> tuple[str, str, str, object]:
+    try:
+        if action.get("operation") != "github.push":
+            raise ContractError(_INVALID)
+        parameters = action["execution_parameters"]
+        if type(parameters) is not dict:
+            raise ContractError(_INVALID)
+        repository = parameters["repository"]
+        branch = parameters["branch"]
+        head_sha = parameters["head_sha"]
+        if (
+            type(repository) is not str
+            or type(branch) is not str
+            or not branch
+            or not _strict_sha(head_sha)
+        ):
+            raise ContractError(_INVALID)
+        parsed_repository = public_observation.parse_github_repository(
+            "https://github.com/" + repository
+        )
+        repository = f"{parsed_repository.owner}/{parsed_repository.repo}"
+        action["execution_parameters"]["repository"] = repository
+        return repository, branch, head_sha, parsed_repository
+    except (ContractError, KeyError, TypeError, ValueError):
+        raise ContractError(_INVALID) from None
+
+
+def _semantic_branch_ref(
+    payload: object, *, repository: str, branch: str
+) -> tuple[str, dict[str, object] | None, str]:
+    """Return (classification, sanitized projection, reason) for one ref."""
+
+    if type(payload) is not dict:
+        return "UNKNOWN", None, "invalid_branch_observation"
+    try:
+        if payload.get("ref") != f"refs/heads/{branch}":
+            return "UNKNOWN", None, "invalid_branch_observation"
+        obj = payload.get("object")
+        if type(obj) is not dict or obj.get("type") != "commit":
+            return "UNKNOWN", None, "invalid_branch_observation"
+        sha = obj.get("sha")
+        if not _strict_sha(sha):
+            return "UNKNOWN", None, "invalid_branch_observation"
+        projection = {"repository": repository, "branch": branch, "head_sha": sha}
+        return "VALID", projection, "branch_head_confirmed"
+    except (TypeError, ValueError, AttributeError):
+        return "UNKNOWN", None, "invalid_branch_observation"
+
+
+def _observe_push(
+    *,
+    action: dict[str, object],
+    digest: str,
+    receipt_value: dict[str, object],
+    receipt_digest: str,
+    receipt_finished: datetime.datetime,
+    opener,
+) -> dict[str, object]:
+    repository, branch, head_sha, parsed_repository = _prepare_push_target(action)
+
+    def classify(adapter, observe, evidence):
+        endpoint = (
+            f"{_API_ROOT}/repos/{parsed_repository.owner}/{parsed_repository.repo}"
+            f"/git/ref/heads/{branch}"
+        )
+        payload = observe(endpoint, lambda: adapter.fetch_branch_ref(repository, branch))
+        kind, projection, reason = _semantic_branch_ref(
+            payload, repository=repository, branch=branch
+        )
+        if projection is not None:
+            evidence["state"]["branch"] = projection
+        if kind != "VALID":
+            return "UNKNOWN", reason
+        if projection["head_sha"] == head_sha:
+            return "CONFIRMED", "branch_head_confirmed"
+        return "MISMATCH", "branch_head_mismatch"
+
+    return _observe_state_readback(
+        action=action,
+        digest=digest,
+        receipt_value=receipt_value,
+        receipt_digest=receipt_digest,
+        receipt_finished=receipt_finished,
+        opener=opener,
+        version=_PUSH_VERSION,
+        initial_state={"branch": None},
+        classify=classify,
+    )
+
+
+def verify_push(
+    frozen_action: FrozenAction,
+    receipt: object,
+    *,
+    opener=None,
+) -> dict[str, object]:
+    """Produce one bounded public GitHub read-back for a Core push action."""
+
+    if opener is not None and not callable(opener):
+        raise ContractError(_INVALID)
+    action, digest = _snapshot_action(frozen_action)
+    receipt_value, receipt_digest, receipt_started, receipt_finished = _snapshot_receipt(
+        receipt, action, digest
+    )
+    return _observe_push(
+        action=action,
+        digest=digest,
+        receipt_value=receipt_value,
+        receipt_digest=receipt_digest,
+        receipt_finished=receipt_finished,
+        opener=opener,
+    )
+
+
+def verify_recorded_push(
+    action: object,
+    receipt: object,
+    *,
+    opener=None,
+) -> dict[str, object]:
+    """Produce a caller-attested read-back for a detached plain JSON action."""
+
+    if opener is not None and not callable(opener):
+        raise ContractError(_INVALID)
+    recorded_action, digest = _snapshot_recorded_action(action)
+    receipt_value, receipt_digest, receipt_started, receipt_finished = _snapshot_recorded_receipt(
+        receipt, recorded_action, digest
+    )
+    return _observe_push(
+        action=recorded_action,
+        digest=digest,
+        receipt_value=receipt_value,
+        receipt_digest=receipt_digest,
+        receipt_finished=receipt_finished,
+        opener=opener,
+    )
+
+
+def _prepare_create_pr_target(
+    action: dict[str, object],
+) -> tuple[str, str, str, str, str, object]:
+    try:
+        if action.get("operation") != "github.create_pr":
+            raise ContractError(_INVALID)
+        parameters = action["execution_parameters"]
+        if type(parameters) is not dict:
+            raise ContractError(_INVALID)
+        repository = parameters["repository"]
+        head_branch = parameters["head_branch"]
+        base_branch = parameters["base_branch"]
+        head_sha = parameters["head_sha"]
+        title_body_sha256 = parameters["title_body_sha256"]
+        if (
+            type(repository) is not str
+            or type(head_branch) is not str
+            or not head_branch
+            or type(base_branch) is not str
+            or not base_branch
+            or not _strict_sha(head_sha)
+            or type(title_body_sha256) is not str
+            or _DIGEST.fullmatch(title_body_sha256) is None
+        ):
+            raise ContractError(_INVALID)
+        parsed_repository = public_observation.parse_github_repository(
+            "https://github.com/" + repository
+        )
+        repository = f"{parsed_repository.owner}/{parsed_repository.repo}"
+        action["execution_parameters"]["repository"] = repository
+        return repository, head_branch, base_branch, head_sha, title_body_sha256, parsed_repository
+    except (ContractError, KeyError, TypeError, ValueError):
+        raise ContractError(_INVALID) from None
+
+
+def _semantic_pr_list(
+    payload: object,
+    *,
+    repository: str,
+    head_branch: str,
+    base_branch: str,
+    head_sha: str,
+    title_body_sha256: str,
+) -> tuple[str, dict[str, object], str]:
+    """Return (status, state, reason) for one PR list observation."""
+
+    empty_state: dict[str, object] = {"pull_request": None, "matching_candidates": 0}
+    if type(payload) is not list:
+        return "UNKNOWN", empty_state, "invalid_pull_request_observation"
+    try:
+        candidates: list[dict[str, object]] = []
+        for item in payload:
+            if type(item) is not dict:
+                return "UNKNOWN", empty_state, "invalid_pull_request_observation"
+            head = item.get("head")
+            base = item.get("base")
+            if type(head) is not dict or type(base) is not dict:
+                continue
+            if head.get("ref") != head_branch or base.get("ref") != base_branch:
+                continue
+            sha = head.get("sha")
+            number = item.get("number")
+            title = item.get("title")
+            body = item.get("body")
+            if (
+                not _strict_sha(sha)
+                or type(number) is not int
+                or number < 1
+                or type(title) is not str
+                or (body is not None and type(body) is not str)
+            ):
+                return "UNKNOWN", empty_state, "invalid_pull_request_observation"
+            candidates.append(
+                {
+                    "number": number,
+                    "head_sha": sha,
+                    "title": title,
+                    "body": body if type(body) is str else "",
+                }
+            )
+        state: dict[str, object] = {
+            "pull_request": None,
+            "matching_candidates": len(candidates),
+        }
+        for candidate in candidates:
+            if candidate["head_sha"] != head_sha:
+                continue
+            state["pull_request"] = {
+                "repository": repository,
+                "number": candidate["number"],
+                "head_sha": candidate["head_sha"],
+                "head_ref": head_branch,
+                "base_ref": base_branch,
+            }
+            digest = canonical_json_sha256(
+                {"title": candidate["title"], "body": candidate["body"]}
+            )
+            if digest == title_body_sha256:
+                return "CONFIRMED", state, "pull_request_confirmed"
+            return "MISMATCH", state, "content_hash_mismatch"
+        if candidates:
+            first = candidates[0]
+            state["pull_request"] = {
+                "repository": repository,
+                "number": first["number"],
+                "head_sha": first["head_sha"],
+                "head_ref": head_branch,
+                "base_ref": base_branch,
+            }
+            return "MISMATCH", state, "pull_request_mismatch"
+        return "MISMATCH", state, "no_matching_pull_request"
+    except (TypeError, ValueError, AttributeError, RecursionError):
+        return "UNKNOWN", empty_state, "invalid_pull_request_observation"
+
+
+def _observe_create_pr(
+    *,
+    action: dict[str, object],
+    digest: str,
+    receipt_value: dict[str, object],
+    receipt_digest: str,
+    receipt_finished: datetime.datetime,
+    opener,
+) -> dict[str, object]:
+    (
+        repository,
+        head_branch,
+        base_branch,
+        head_sha,
+        title_body_sha256,
+        parsed_repository,
+    ) = _prepare_create_pr_target(action)
+
+    def classify(adapter, observe, evidence):
+        endpoint = f"{_API_ROOT}/repos/{parsed_repository.owner}/{parsed_repository.repo}/pulls"
+        payload = observe(
+            endpoint,
+            lambda: adapter.fetch_pull_requests_for_head(
+                repository, head_branch, base_branch
+            ),
+        )
+        status, state, reason = _semantic_pr_list(
+            payload,
+            repository=repository,
+            head_branch=head_branch,
+            base_branch=base_branch,
+            head_sha=head_sha,
+            title_body_sha256=title_body_sha256,
+        )
+        evidence["state"].update(state)
+        return status, reason
+
+    return _observe_state_readback(
+        action=action,
+        digest=digest,
+        receipt_value=receipt_value,
+        receipt_digest=receipt_digest,
+        receipt_finished=receipt_finished,
+        opener=opener,
+        version=_CREATE_PR_VERSION,
+        initial_state={"pull_request": None, "matching_candidates": 0},
+        classify=classify,
+    )
+
+
+def verify_create_pr(
+    frozen_action: FrozenAction,
+    receipt: object,
+    *,
+    opener=None,
+) -> dict[str, object]:
+    """Produce one bounded public GitHub read-back for a Core create_pr action."""
+
+    if opener is not None and not callable(opener):
+        raise ContractError(_INVALID)
+    action, digest = _snapshot_action(frozen_action)
+    receipt_value, receipt_digest, receipt_started, receipt_finished = _snapshot_receipt(
+        receipt, action, digest
+    )
+    return _observe_create_pr(
+        action=action,
+        digest=digest,
+        receipt_value=receipt_value,
+        receipt_digest=receipt_digest,
+        receipt_finished=receipt_finished,
+        opener=opener,
+    )
+
+
+def verify_recorded_create_pr(
+    action: object,
+    receipt: object,
+    *,
+    opener=None,
+) -> dict[str, object]:
+    """Produce a caller-attested read-back for a detached plain JSON action."""
+
+    if opener is not None and not callable(opener):
+        raise ContractError(_INVALID)
+    recorded_action, digest = _snapshot_recorded_action(action)
+    receipt_value, receipt_digest, receipt_started, receipt_finished = _snapshot_recorded_receipt(
+        receipt, recorded_action, digest
+    )
+    return _observe_create_pr(
+        action=recorded_action,
+        digest=digest,
+        receipt_value=receipt_value,
+        receipt_digest=receipt_digest,
+        receipt_finished=receipt_finished,
+        opener=opener,
+    )
+
+
+__all__ = [
+    "verify_create_pr",
+    "verify_merge_pr",
+    "verify_push",
+    "verify_recorded_create_pr",
+    "verify_recorded_merge_pr",
+    "verify_recorded_push",
+]

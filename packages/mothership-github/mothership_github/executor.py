@@ -1,4 +1,4 @@
-"""One-shot executor for the closed Core ``github.merge_pr`` action profile."""
+"""One-shot executors for the closed Core ``github.*`` action profiles."""
 
 from __future__ import annotations
 
@@ -10,6 +10,7 @@ from typing import Any
 
 from orchestration.lib import action_authority, action_authority_ledger
 from orchestration.lib.action_authority import FrozenAction
+from orchestration.lib.canonical import canonical_json_sha256
 
 from .transport import (
     ActionExecutionError,
@@ -249,6 +250,73 @@ def _normalized_observation(
     return "reconciliation_required", observation
 
 
+def _require_operation(action: Mapping[str, object], operation: str) -> dict[str, object]:
+    if action.get("operation") != operation:
+        raise ActionExecutionError("frozen action operation does not match this executor")
+    parameters = action.get("execution_parameters")
+    if not isinstance(parameters, Mapping):
+        raise ActionExecutionError("frozen action parameters are malformed")
+    return action
+
+
+def _consume_and_start(
+    authority_path: pathlib.Path,
+    receipt_path: pathlib.Path,
+    checked_action: dict[str, object],
+    action_digest: str,
+    approval_event_id: str,
+) -> tuple[dict[str, object], dict[str, object], dict[str, object]]:
+    """Consume once and persist the attempt start, as the merge flow does."""
+
+    consumed = consume_action(
+        authority_path,
+        approval_event_id,
+        checked_action["action_id"],
+        action_digest,
+    )
+    if type(consumed) is not tuple or len(consumed) != 2:
+        raise ActionExecutionError("Core consume result must be a durable-event/action tuple")
+    consume_event = _validated_consume_event(
+        consumed[0],
+        approval_event_id=approval_event_id,
+        action_id=checked_action["action_id"],
+        action_sha256=action_digest,
+    )
+    verified_action = _verified_consumed_action(consumed[1], checked_action, action_digest)
+    started = record_attempt_started(
+        receipt_path,
+        authority_path,
+        copy.deepcopy(consume_event),
+        copy.deepcopy(verified_action),
+    )
+    return consume_event, verified_action, started
+
+
+def _result(
+    outcome: str,
+    observation: dict[str, object],
+    consume_event: dict[str, object],
+    verified_action: dict[str, object],
+    started: dict[str, object],
+    finished: dict[str, object],
+    facts: dict[str, object],
+) -> dict[str, object]:
+    result: dict[str, object] = {
+        "status": outcome,
+        "outcome": outcome,
+        "consume_event": copy.deepcopy(consume_event),
+        "consume_receipt": copy.deepcopy(consume_event),
+        "verified_action": copy.deepcopy(verified_action),
+        "attempt_started": copy.deepcopy(started),
+        "started_receipt": copy.deepcopy(started),
+        "attempt_finished": copy.deepcopy(finished),
+        "finished_receipt": copy.deepcopy(finished),
+        "observation": copy.deepcopy(observation),
+    }
+    result.update(facts)
+    return result
+
+
 def execute_action_merge_pr(
     action_ledger_path: pathlib.Path,
     receipt_ledger_path: pathlib.Path,
@@ -376,8 +444,442 @@ def execute_action_merge_pr(
     return result
 
 
+def _validate_existing_pr(
+    snapshot: object, parameters: Mapping[str, object]
+) -> dict[str, object] | None:
+    """Validate the idempotency preflight facts for one open PR, or None."""
+
+    if snapshot is None:
+        return None
+    if not isinstance(snapshot, Mapping):
+        raise ActionPreflightError("existing pull request result was malformed")
+    number = snapshot.get("number", _MISSING)
+    head_sha = snapshot.get("head_sha", _MISSING)
+    if type(snapshot.get("http_status")) is not int or snapshot["http_status"] != 200:
+        raise ActionPreflightError("existing pull request HTTP status was not successful")
+    if snapshot.get("state") != "open":
+        raise ActionPreflightError("existing pull request is not open")
+    if type(number) is not int or number < 1:
+        raise ActionPreflightError("existing pull request number was malformed")
+    if snapshot.get("head_ref") != parameters["head_branch"]:
+        raise ActionPreflightError("existing pull request head does not match the frozen action")
+    if snapshot.get("base_ref") != parameters["base_branch"]:
+        raise ActionPreflightError("existing pull request base does not match the frozen action")
+    if head_sha != parameters["head_sha"]:
+        raise ActionPreflightError(
+            "an open pull request already exists for a different head commit"
+        )
+    return {"number": number, "head_sha": head_sha}
+
+
+def _normalized_create_observation(
+    value: object,
+    parameters: Mapping[str, object],
+) -> tuple[str, dict[str, object]]:
+    """Convert any create transport result into closed receipt outcome facts."""
+
+    source: Mapping[str, object] = value if isinstance(value, Mapping) else {}
+    ambiguous = False
+
+    explicit_ambiguous = source.get("ambiguous", False)
+    if type(explicit_ambiguous) is not bool:
+        ambiguous = True
+    elif explicit_ambiguous:
+        ambiguous = True
+
+    status = source.get("http_status", 0)
+    if type(status) is not int or status < 0 or status > 599 or (status != 0 and status < 100):
+        ambiguous = True
+        status = 0
+
+    number = source.get("number")
+    if number is not None and (type(number) is not int or number < 1):
+        ambiguous = True
+        number = None
+
+    head_sha = source.get("head_sha")
+    if head_sha is not None and (
+        type(head_sha) is not str or not _SHA_PATTERN.fullmatch(head_sha)
+    ):
+        ambiguous = True
+        head_sha = None
+
+    if status != 201 and (number is not None or head_sha is not None):
+        ambiguous = True
+
+    observation = {
+        "http_status": status,
+        "pull_request": number,
+        "head_sha": head_sha,
+        "preexisting": False,
+    }
+    if ambiguous:
+        return "reconciliation_required", observation
+    if status == 201 and type(number) is int and head_sha == parameters["head_sha"]:
+        return "success", observation
+    if status == 201:
+        return "reconciliation_required", observation
+    if status in _RECOGNIZED_CLIENT_FAILURES:
+        return "failure", {
+            "http_status": status,
+            "pull_request": None,
+            "head_sha": None,
+            "preexisting": False,
+        }
+    return "reconciliation_required", observation
+
+
+def execute_action_create_pr(
+    action_ledger_path: pathlib.Path,
+    receipt_ledger_path: pathlib.Path,
+    frozen_action: FrozenAction,
+    approval_event_id: str,
+    transport: Any,
+    *,
+    title: str,
+    body: str,
+) -> dict[str, object]:
+    """Execute one validated create_pr action with at most one POST.
+
+    The frozen action binds only the SHA-256 of the canonical
+    ``{"title": ..., "body": ...}`` JSON.  The exact content is supplied at
+    execution time and is refused, before any I/O or consume, when its
+    digest differs from the bound digest.  An already-open PR for the same
+    head and base with the bound head commit is the action's result, not a
+    duplicate: it is recorded as a successful preexisting observation.
+    """
+
+    checked_action, action_digest = _validated_action_before_io(frozen_action)
+    _require_operation(checked_action, "github.create_pr")
+    authority_path = _as_path(action_ledger_path, "action_ledger_path")
+    receipt_path = _as_path(receipt_ledger_path, "receipt_ledger_path")
+    if not isinstance(approval_event_id, str):
+        raise ActionExecutionError("approval_event_id must be a string")
+    if type(title) is not str or not title or type(body) is not str:
+        raise ActionExecutionError("title and body must be exact strings")
+    parameters = checked_action["execution_parameters"]
+    if canonical_json_sha256({"title": title, "body": body}) != parameters["title_body_sha256"]:
+        raise ActionExecutionError("content does not match the frozen title_body_sha256")
+    if not callable(getattr(transport, "find_open_pull_request", None)) or not callable(
+        getattr(transport, "create_pull_request", None)
+    ):
+        raise ActionExecutionError("transport does not implement the create_pr transport contract")
+
+    repository = parameters["repository"]
+    head_branch = parameters["head_branch"]
+    base_branch = parameters["base_branch"]
+
+    try:
+        existing_snapshot = transport.find_open_pull_request(
+            repository, head_branch, base_branch
+        )
+    except ActionPreflightError:
+        raise
+    except Exception:
+        raise ActionPreflightError("existing pull request transport failed") from None
+    existing = _validate_existing_pr(existing_snapshot, parameters)
+
+    current_action, current_digest = _validated_action_before_io(frozen_action)
+    if current_digest != action_digest or current_action != checked_action:
+        raise ActionExecutionError("frozen action changed during preflight")
+
+    consume_event, verified_action, started = _consume_and_start(
+        authority_path, receipt_path, checked_action, action_digest, approval_event_id
+    )
+    verified_parameters = verified_action["execution_parameters"]
+
+    if existing is not None:
+        observation = {
+            "http_status": 200,
+            "pull_request": existing["number"],
+            "head_sha": verified_parameters["head_sha"],
+            "preexisting": True,
+        }
+        finished = record_attempt_finished(receipt_path, started, "success", observation)
+        return _result(
+            "success",
+            observation,
+            consume_event,
+            verified_action,
+            started,
+            finished,
+            {
+                "http_status": 200,
+                "pull_request": existing["number"],
+                "head_sha": verified_parameters["head_sha"],
+                "preexisting": True,
+            },
+        )
+
+    mutation_result: object
+    try:
+        dispatch_action, dispatch_digest = _validated_action_before_io(frozen_action)
+        if dispatch_digest != action_digest or dispatch_action != verified_action:
+            raise ActionExecutionError("frozen action changed after attempt start")
+        mutation_result = transport.create_pull_request(
+            repository=verified_parameters["repository"],
+            head_branch=verified_parameters["head_branch"],
+            base_branch=verified_parameters["base_branch"],
+            title=title,
+            body=body,
+        )
+    except Exception:
+        mutation_result = {
+            "http_status": 0,
+            "number": None,
+            "head_sha": None,
+            "ambiguous": True,
+        }
+
+    outcome, observation = _normalized_create_observation(
+        mutation_result, verified_parameters
+    )
+    if outcome == "failure" and observation["http_status"] == 422:
+        # A 422 can mean the create raced an identical PR into existence.
+        # One bounded read-back decides: a matching open PR is the result.
+        try:
+            raced_snapshot = transport.find_open_pull_request(
+                repository, head_branch, base_branch
+            )
+            raced = _validate_existing_pr(raced_snapshot, verified_parameters)
+        except Exception:
+            raced = None
+            outcome = "reconciliation_required"
+            observation = {
+                "http_status": 0,
+                "pull_request": None,
+                "head_sha": None,
+                "preexisting": False,
+            }
+        if raced is not None:
+            outcome = "success"
+            observation = {
+                "http_status": 200,
+                "pull_request": raced["number"],
+                "head_sha": verified_parameters["head_sha"],
+                "preexisting": True,
+            }
+
+    finished = record_attempt_finished(receipt_path, started, outcome, observation)
+    return _result(
+        outcome,
+        observation,
+        consume_event,
+        verified_action,
+        started,
+        finished,
+        {
+            "http_status": observation["http_status"],
+            "pull_request": observation["pull_request"],
+            "head_sha": observation["head_sha"],
+            "preexisting": observation["preexisting"],
+        },
+    )
+
+
+def _validate_branch_head(snapshot: object) -> str | None:
+    if not isinstance(snapshot, Mapping):
+        raise ActionPreflightError("branch head result was malformed")
+    head = snapshot.get("branch_head_sha", _MISSING)
+    if head is None:
+        return None
+    if type(head) is not str or not _SHA_PATTERN.fullmatch(head):
+        raise ActionPreflightError("branch head result was malformed")
+    return head
+
+
+def _push_facts(value: object) -> tuple[bool, bool, bool]:
+    """Return (pushed, rejected, ambiguous) from closed push transport facts."""
+
+    source: Mapping[str, object] = value if isinstance(value, Mapping) else {}
+    pushed = source.get("pushed", False)
+    rejected = source.get("rejected", False)
+    ambiguous = source.get("ambiguous", False)
+    if type(pushed) is not bool or type(rejected) is not bool or type(ambiguous) is not bool:
+        return False, False, True
+    if pushed and rejected:
+        return False, False, True
+    return pushed, rejected, ambiguous
+
+
+def execute_action_push(
+    action_ledger_path: pathlib.Path,
+    receipt_ledger_path: pathlib.Path,
+    frozen_action: FrozenAction,
+    approval_event_id: str,
+    transport: Any,
+) -> dict[str, object]:
+    """Execute one validated push action with at most one git push.
+
+    The push names the exact bound commit (``<head_sha>:refs/heads/<branch>``)
+    and is made without force unless the frozen action explicitly binds
+    ``force`` as true.  When the remote branch already sits at the bound
+    commit, that state is the action's result and no push is attempted.
+    """
+
+    checked_action, action_digest = _validated_action_before_io(frozen_action)
+    _require_operation(checked_action, "github.push")
+    authority_path = _as_path(action_ledger_path, "action_ledger_path")
+    receipt_path = _as_path(receipt_ledger_path, "receipt_ledger_path")
+    if not isinstance(approval_event_id, str):
+        raise ActionExecutionError("approval_event_id must be a string")
+    if (
+        not callable(getattr(transport, "remote_branch_head", None))
+        or not callable(getattr(transport, "is_ancestor", None))
+        or not callable(getattr(transport, "push", None))
+    ):
+        raise ActionExecutionError("transport does not implement the push transport contract")
+
+    parameters = checked_action["execution_parameters"]
+    repository = parameters["repository"]
+    branch = parameters["branch"]
+    head_sha = parameters["head_sha"]
+    force = parameters["force"]
+
+    try:
+        current_head = _validate_branch_head(
+            transport.remote_branch_head(repository, branch)
+        )
+    except ActionPreflightError:
+        raise
+    except Exception:
+        raise ActionPreflightError("branch head transport failed") from None
+    already_at_target = current_head == head_sha
+    if current_head is not None and not already_at_target and not force:
+        try:
+            ancestor = transport.is_ancestor(current_head, head_sha)
+        except Exception:
+            ancestor = None
+        if ancestor is False:
+            raise ActionPreflightError(
+                "push would not be a fast-forward and force is not bound"
+            )
+
+    current_action, current_digest = _validated_action_before_io(frozen_action)
+    if current_digest != action_digest or current_action != checked_action:
+        raise ActionExecutionError("frozen action changed during preflight")
+
+    consume_event, verified_action, started = _consume_and_start(
+        authority_path, receipt_path, checked_action, action_digest, approval_event_id
+    )
+    verified_parameters = verified_action["execution_parameters"]
+
+    if already_at_target:
+        observation = {
+            "pushed": True,
+            "branch_head_sha": verified_parameters["head_sha"],
+            "rejected": False,
+        }
+        finished = record_attempt_finished(receipt_path, started, "success", observation)
+        return _result(
+            "success",
+            observation,
+            consume_event,
+            verified_action,
+            started,
+            finished,
+            {
+                "pushed": True,
+                "branch_head_sha": verified_parameters["head_sha"],
+                "rejected": False,
+            },
+        )
+
+    outcome: str
+    observation: dict[str, object]
+    try:
+        dispatch_action, dispatch_digest = _validated_action_before_io(frozen_action)
+        if dispatch_digest != action_digest or dispatch_action != verified_action:
+            raise ActionExecutionError("frozen action changed after attempt start")
+        facts = transport.push(
+            repository=verified_parameters["repository"],
+            head_sha=verified_parameters["head_sha"],
+            branch=verified_parameters["branch"],
+            force=verified_parameters["force"],
+        )
+        pushed, rejected, ambiguous = _push_facts(facts)
+        if ambiguous:
+            outcome = "reconciliation_required"
+            observation = {"pushed": None, "branch_head_sha": None, "rejected": None}
+        elif rejected:
+            outcome = "failure"
+            observation = {"pushed": False, "branch_head_sha": None, "rejected": True}
+        elif pushed:
+            readback = _validate_branch_head(
+                transport.remote_branch_head(
+                    verified_parameters["repository"], verified_parameters["branch"]
+                )
+            )
+            if readback == verified_parameters["head_sha"]:
+                outcome = "success"
+                observation = {
+                    "pushed": True,
+                    "branch_head_sha": readback,
+                    "rejected": False,
+                }
+            else:
+                outcome = "reconciliation_required"
+                observation = {
+                    "pushed": None,
+                    "branch_head_sha": readback,
+                    "rejected": None,
+                }
+        else:
+            outcome = "reconciliation_required"
+            observation = {"pushed": None, "branch_head_sha": None, "rejected": None}
+    except Exception:
+        outcome = "reconciliation_required"
+        observation = {"pushed": None, "branch_head_sha": None, "rejected": None}
+
+    finished = record_attempt_finished(receipt_path, started, outcome, observation)
+    return _result(
+        outcome,
+        observation,
+        consume_event,
+        verified_action,
+        started,
+        finished,
+        {
+            "pushed": observation["pushed"],
+            "branch_head_sha": observation["branch_head_sha"],
+            "rejected": observation["rejected"],
+        },
+    )
+
+
+def _stored_failure_outcome(observation: object) -> str:
+    """Re-classify one stored attempt observation for the external receipt.
+
+    Mirrors the merge rule (a recorded failure only projects to FAILED when
+    its facts classify as a definitive failure) for the push and create_pr
+    observation shapes.
+    """
+
+    if not isinstance(observation, Mapping):
+        return "reconciliation_required"
+    keys = set(observation)
+    if keys == {"http_status", "merged", "merge_commit_sha"}:
+        return _normalized_observation(observation)[0]
+    if keys == {"pushed", "branch_head_sha", "rejected"}:
+        if (
+            observation.get("rejected") is True
+            and observation.get("pushed") is not True
+            and observation.get("branch_head_sha") is None
+        ):
+            return "failure"
+        return "reconciliation_required"
+    if keys == {"http_status", "pull_request", "head_sha", "preexisting"}:
+        status = observation.get("http_status")
+        if type(status) is int and status in _RECOGNIZED_CLIENT_FAILURES:
+            return "failure"
+        return "reconciliation_required"
+    return "reconciliation_required"
+
+
 __all__ = [
     "ActionExecutionError",
     "ActionPreflightError",
+    "execute_action_create_pr",
     "execute_action_merge_pr",
+    "execute_action_push",
 ]

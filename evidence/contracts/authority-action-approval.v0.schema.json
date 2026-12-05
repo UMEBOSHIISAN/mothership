@@ -41,106 +41,312 @@
       ]
     },
     "action": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": [
-        "action_id",
-        "operation",
-        "execution_parameters",
-        "display"
-      ],
-      "properties": {
-        "action_id": {
-          "type": "string",
-          "minLength": 1,
-          "pattern": "^act-[A-Za-z0-9][A-Za-z0-9._:-]*$"
-        },
-        "operation": {
-          "type": "string",
-          "enum": [
-            "github.merge_pr"
-          ]
-        },
-        "execution_parameters": {
+      "oneOf": [
+        {
           "type": "object",
           "additionalProperties": false,
           "required": [
-            "repository",
-            "pull_request",
-            "expected_head_sha",
-            "expected_base",
-            "merge_method"
+            "action_id",
+            "operation",
+            "execution_parameters",
+            "display"
           ],
           "properties": {
-            "repository": {
-              "type": "string",
-              "minLength": 3,
-              "pattern": "^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$"
-            },
-            "pull_request": {
-              "type": "integer",
-              "minimum": 1
-            },
-            "expected_head_sha": {
-              "type": "string",
-              "pattern": "^[0-9a-f]{40}$"
-            },
-            "expected_base": {
+            "action_id": {
               "type": "string",
               "minLength": 1,
-              "maxLength": 128,
-              "pattern": "^[A-Za-z0-9][A-Za-z0-9._/-]*$"
+              "pattern": "^act-[A-Za-z0-9][A-Za-z0-9._:-]*$"
             },
-            "expected_base_sha": {
+            "operation": {
               "type": "string",
-              "pattern": "^[0-9a-f]{40}$"
+              "const": "github.merge_pr"
             },
-            "merge_method": {
-              "type": "string",
-              "const": "merge"
+            "execution_parameters": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "repository",
+                "pull_request",
+                "expected_head_sha",
+                "expected_base",
+                "merge_method"
+              ],
+              "properties": {
+                "repository": {
+                  "type": "string",
+                  "minLength": 3,
+                  "pattern": "^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$"
+                },
+                "pull_request": {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                "expected_head_sha": {
+                  "type": "string",
+                  "pattern": "^[0-9a-f]{40}$"
+                },
+                "expected_base": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 128,
+                  "pattern": "^[A-Za-z0-9][A-Za-z0-9._/-]*$"
+                },
+                "expected_base_sha": {
+                  "type": "string",
+                  "pattern": "^[0-9a-f]{40}$"
+                },
+                "merge_method": {
+                  "type": "string",
+                  "const": "merge"
+                }
+              }
+            },
+            "display": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "target",
+                "scope",
+                "excluded_operations",
+                "consequence_if_approved"
+              ],
+              "properties": {
+                "target": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "scope": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "excluded_operations": {
+                  "type": "array",
+                  "minItems": 4,
+                  "maxItems": 4,
+                  "uniqueItems": true,
+                  "items": {
+                    "type": "string",
+                    "enum": [
+                      "squash",
+                      "rebase",
+                      "force_push",
+                      "branch_delete",
+                      "merge",
+                      "pull_request_create",
+                      "tag_push"
+                    ]
+                  }
+                },
+                "consequence_if_approved": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              }
             }
           }
         },
-        "display": {
+        {
           "type": "object",
           "additionalProperties": false,
           "required": [
-            "target",
-            "scope",
-            "excluded_operations",
-            "consequence_if_approved"
+            "action_id",
+            "operation",
+            "execution_parameters",
+            "display"
           ],
           "properties": {
-            "target": {
+            "action_id": {
               "type": "string",
-              "minLength": 1
+              "minLength": 1,
+              "pattern": "^act-[A-Za-z0-9][A-Za-z0-9._:-]*$"
             },
-            "scope": {
+            "operation": {
               "type": "string",
-              "minLength": 1
+              "const": "github.push"
             },
-            "excluded_operations": {
-              "type": "array",
-              "minItems": 4,
-              "maxItems": 4,
-              "uniqueItems": true,
-              "items": {
-                "type": "string",
-                "enum": [
-                  "squash",
-                  "rebase",
-                  "force_push",
-                  "branch_delete"
-                ]
+            "execution_parameters": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "repository",
+                "branch",
+                "base_branch",
+                "head_sha",
+                "force"
+              ],
+              "properties": {
+                "repository": {
+                  "type": "string",
+                  "minLength": 3,
+                  "pattern": "^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$"
+                },
+                "branch": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 128,
+                  "pattern": "^[A-Za-z0-9][A-Za-z0-9._/-]*$"
+                },
+                "base_branch": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 128,
+                  "pattern": "^[A-Za-z0-9][A-Za-z0-9._/-]*$"
+                },
+                "head_sha": {
+                  "type": "string",
+                  "pattern": "^[0-9a-f]{40}$"
+                },
+                "force": {
+                  "type": "boolean"
+                }
               }
             },
-            "consequence_if_approved": {
+            "display": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "target",
+                "scope",
+                "excluded_operations",
+                "consequence_if_approved"
+              ],
+              "properties": {
+                "target": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "scope": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "excluded_operations": {
+                  "type": "array",
+                  "minItems": 4,
+                  "maxItems": 4,
+                  "uniqueItems": true,
+                  "items": {
+                    "type": "string",
+                    "enum": [
+                      "squash",
+                      "rebase",
+                      "force_push",
+                      "branch_delete",
+                      "merge",
+                      "pull_request_create",
+                      "tag_push"
+                    ]
+                  }
+                },
+                "consequence_if_approved": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              }
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "action_id",
+            "operation",
+            "execution_parameters",
+            "display"
+          ],
+          "properties": {
+            "action_id": {
               "type": "string",
-              "minLength": 1
+              "minLength": 1,
+              "pattern": "^act-[A-Za-z0-9][A-Za-z0-9._:-]*$"
+            },
+            "operation": {
+              "type": "string",
+              "const": "github.create_pr"
+            },
+            "execution_parameters": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "repository",
+                "head_branch",
+                "base_branch",
+                "head_sha",
+                "title_body_sha256"
+              ],
+              "properties": {
+                "repository": {
+                  "type": "string",
+                  "minLength": 3,
+                  "pattern": "^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$"
+                },
+                "head_branch": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 128,
+                  "pattern": "^[A-Za-z0-9][A-Za-z0-9._/-]*$"
+                },
+                "base_branch": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 128,
+                  "pattern": "^[A-Za-z0-9][A-Za-z0-9._/-]*$"
+                },
+                "head_sha": {
+                  "type": "string",
+                  "pattern": "^[0-9a-f]{40}$"
+                },
+                "title_body_sha256": {
+                  "type": "string",
+                  "pattern": "^[0-9a-f]{64}$"
+                }
+              }
+            },
+            "display": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "target",
+                "scope",
+                "excluded_operations",
+                "consequence_if_approved"
+              ],
+              "properties": {
+                "target": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "scope": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "excluded_operations": {
+                  "type": "array",
+                  "minItems": 4,
+                  "maxItems": 4,
+                  "uniqueItems": true,
+                  "items": {
+                    "type": "string",
+                    "enum": [
+                      "squash",
+                      "rebase",
+                      "force_push",
+                      "branch_delete",
+                      "merge",
+                      "pull_request_create",
+                      "tag_push"
+                    ]
+                  }
+                },
+                "consequence_if_approved": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              }
             }
           }
         }
-      }
+      ]
     },
     "action_sha256": {
       "type": "string",

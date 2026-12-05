@@ -55,6 +55,10 @@ _FINISH_KEYS = frozenset(
     }
 )
 _OBSERVATION_KEYS = frozenset({"http_status", "merged", "merge_commit_sha"})
+_PUSH_OBSERVATION_KEYS = frozenset({"pushed", "branch_head_sha", "rejected"})
+_CREATE_PR_OBSERVATION_KEYS = frozenset(
+    {"http_status", "pull_request", "head_sha", "preexisting"}
+)
 _OUTCOMES = frozenset({"success", "failure", "reconciliation_required"})
 
 
@@ -172,27 +176,134 @@ def _read_raw_locked(descriptor: int) -> bytes:
         raise ReceiptIOError("receipt ledger could not be read") from None
 
 
-def _validate_observation(value: object) -> dict[str, object]:
-    if type(value) is not dict and not isinstance(value, Mapping):
-        raise ReceiptValidationError("observation must be a mapping")
-    observation = dict(value)
-    if set(observation) != _OBSERVATION_KEYS:
-        raise ReceiptValidationError("observation contains unknown or missing fields")
-    http_status = observation["http_status"]
-    if type(http_status) is not int or http_status != 0 and not 100 <= http_status <= 599:
+def _validate_http_status(value: object) -> int:
+    if type(value) is not int or value != 0 and not 100 <= value <= 599:
         raise ReceiptValidationError("observation http_status is invalid")
+    return value
+
+
+def _validate_optional_sha(value: object, name: str) -> str | None:
+    if value is None:
+        return None
+    if type(value) is not str or _MERGE_SHA.fullmatch(value) is None:
+        raise ReceiptValidationError(f"observation {name} is invalid")
+    return value
+
+
+def _validate_merge_observation(observation: dict[str, object]) -> dict[str, object]:
+    http_status = _validate_http_status(observation["http_status"])
     merged = observation["merged"]
     if merged is not None and type(merged) is not bool:
         raise ReceiptValidationError("observation merged is invalid")
-    merge_commit_sha = observation["merge_commit_sha"]
-    if merge_commit_sha is not None:
-        if type(merge_commit_sha) is not str or _MERGE_SHA.fullmatch(merge_commit_sha) is None:
-            raise ReceiptValidationError("observation merge_commit_sha is invalid")
+    merge_commit_sha = _validate_optional_sha(
+        observation["merge_commit_sha"], "merge_commit_sha"
+    )
     return {
         "http_status": http_status,
         "merged": merged,
         "merge_commit_sha": merge_commit_sha,
     }
+
+
+def _validate_push_observation(observation: dict[str, object]) -> dict[str, object]:
+    pushed = observation["pushed"]
+    if pushed is not None and type(pushed) is not bool:
+        raise ReceiptValidationError("observation pushed is invalid")
+    branch_head_sha = _validate_optional_sha(
+        observation["branch_head_sha"], "branch_head_sha"
+    )
+    rejected = observation["rejected"]
+    if rejected is not None and type(rejected) is not bool:
+        raise ReceiptValidationError("observation rejected is invalid")
+    return {
+        "pushed": pushed,
+        "branch_head_sha": branch_head_sha,
+        "rejected": rejected,
+    }
+
+
+def _validate_create_pr_observation(observation: dict[str, object]) -> dict[str, object]:
+    http_status = _validate_http_status(observation["http_status"])
+    pull_request = observation["pull_request"]
+    if pull_request is not None and (type(pull_request) is not int or pull_request < 1):
+        raise ReceiptValidationError("observation pull_request is invalid")
+    head_sha = _validate_optional_sha(observation["head_sha"], "head_sha")
+    preexisting = observation["preexisting"]
+    if preexisting is not None and type(preexisting) is not bool:
+        raise ReceiptValidationError("observation preexisting is invalid")
+    return {
+        "http_status": http_status,
+        "pull_request": pull_request,
+        "head_sha": head_sha,
+        "preexisting": preexisting,
+    }
+
+
+def _validate_observation(value: object) -> dict[str, object]:
+    if type(value) is not dict and not isinstance(value, Mapping):
+        raise ReceiptValidationError("observation must be a mapping")
+    observation = dict(value)
+    keys = set(observation)
+    if keys == _OBSERVATION_KEYS:
+        return _validate_merge_observation(observation)
+    if keys == _PUSH_OBSERVATION_KEYS:
+        return _validate_push_observation(observation)
+    if keys == _CREATE_PR_OBSERVATION_KEYS:
+        return _validate_create_pr_observation(observation)
+    raise ReceiptValidationError("observation contains unknown or missing fields")
+
+
+def _validate_outcome_consistency(outcome: str, observation: dict[str, object]) -> None:
+    keys = set(observation)
+    if keys == _OBSERVATION_KEYS:
+        if outcome == "success":
+            if not (
+                observation["http_status"] == 200
+                and observation["merged"] is True
+                and type(observation["merge_commit_sha"]) is str
+                and _MERGE_SHA.fullmatch(observation["merge_commit_sha"]) is not None
+            ):
+                raise MalformedReceiptError("success lacks strong normalized observation")
+        if outcome == "failure" and (
+            observation["merged"] is True or observation["merge_commit_sha"] is not None
+        ):
+            raise MalformedReceiptError("failure contains positive merge observation")
+        return
+    if keys == _PUSH_OBSERVATION_KEYS:
+        if outcome == "success":
+            if not (
+                observation["pushed"] is True
+                and observation["rejected"] is not True
+                and type(observation["branch_head_sha"]) is str
+                and _MERGE_SHA.fullmatch(observation["branch_head_sha"]) is not None
+            ):
+                raise MalformedReceiptError("success lacks strong normalized observation")
+        if outcome == "failure" and not (
+            observation["rejected"] is True
+            and observation["pushed"] is not True
+            and observation["branch_head_sha"] is None
+        ):
+            raise MalformedReceiptError("failure lacks a definitive push rejection")
+        return
+    if keys == _CREATE_PR_OBSERVATION_KEYS:
+        if outcome == "success":
+            strong = (
+                type(observation["pull_request"]) is int
+                and type(observation["head_sha"]) is str
+                and _MERGE_SHA.fullmatch(observation["head_sha"]) is not None
+                and (
+                    (observation["http_status"] == 201 and observation["preexisting"] is False)
+                    or (observation["http_status"] == 200 and observation["preexisting"] is True)
+                )
+            )
+            if not strong:
+                raise MalformedReceiptError("success lacks strong normalized observation")
+        if outcome == "failure" and (
+            observation["pull_request"] is not None or observation["head_sha"] is not None
+        ):
+            raise MalformedReceiptError("failure contains positive create_pr observation")
+        return
+    raise MalformedReceiptError("observation contains unknown or missing fields")
 
 
 def _validate_event(value: object) -> dict[str, object]:
@@ -226,18 +337,7 @@ def _validate_event(value: object) -> dict[str, object]:
     observation = _validate_observation(value.get("observation"))
     result = copy.deepcopy(value)
     result["observation"] = observation
-    if outcome == "success":
-        if not (
-            observation["http_status"] == 200
-            and observation["merged"] is True
-            and type(observation["merge_commit_sha"]) is str
-            and _MERGE_SHA.fullmatch(observation["merge_commit_sha"]) is not None
-        ):
-            raise MalformedReceiptError("success lacks strong normalized observation")
-    if outcome == "failure" and (
-        observation["merged"] is True or observation["merge_commit_sha"] is not None
-    ):
-        raise MalformedReceiptError("failure contains positive merge observation")
+    _validate_outcome_consistency(outcome, observation)
     return result
 
 
