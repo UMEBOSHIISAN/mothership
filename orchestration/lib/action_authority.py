@@ -17,9 +17,24 @@ _APPROVAL_TTL = datetime.timedelta(minutes=10)
 _ACTION_ID = re.compile(r"act-[A-Za-z0-9][A-Za-z0-9._:-]*\Z")
 _REPOSITORY = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+\Z")
 _HEAD_SHA = re.compile(r"[0-9a-f]{40}\Z")
+_DIGEST = re.compile(r"[0-9a-f]{64}\Z")
 _BASE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._/-]*\Z")
 _UTC_TIMESTAMP = "%Y-%m-%dT%H:%M:%SZ"
+_MERGE_OPERATION = "github.merge_pr"
+_PUSH_OPERATION = "github.push"
+_CREATE_PR_OPERATION = "github.create_pr"
+_SUPPORTED_OPERATIONS = frozenset(
+    {_MERGE_OPERATION, _PUSH_OPERATION, _CREATE_PR_OPERATION}
+)
 _EXCLUDED_OPERATIONS = ("squash", "rebase", "force_push", "branch_delete")
+_PUSH_EXCLUDED_OPERATIONS = ("merge", "pull_request_create", "force_push", "branch_delete")
+_PUSH_FORCE_EXCLUDED_OPERATIONS = (
+    "merge",
+    "pull_request_create",
+    "branch_delete",
+    "tag_push",
+)
+_CREATE_PR_EXCLUDED_OPERATIONS = ("merge", "force_push", "branch_delete", "tag_push")
 
 
 class ActionAuthorityError(ContractError):
@@ -82,9 +97,11 @@ def _make_authority_core():
         operation: str,
         execution_parameters: dict[str, object],
     ) -> FrozenAction:
-        """Validate and freeze one closed github.merge_pr action instance."""
+        """Validate and freeze one closed github.* action instance."""
 
-        if not isinstance(execution_parameters, Mapping) or "expected_base_sha" not in execution_parameters:
+        if not isinstance(execution_parameters, Mapping):
+            raise MalformedActionError("execution parameters must be a mapping")
+        if operation == _MERGE_OPERATION and "expected_base_sha" not in execution_parameters:
             raise MalformedActionError("new merge actions require expected_base_sha")
 
         action = _validated_action(
@@ -212,9 +229,9 @@ def _validated_action(value: object) -> dict[str, object]:
     _validate_action_id(action_id)
     if type(operation) is not str:
         raise MalformedActionError("operation must be a string")
-    if operation != "github.merge_pr":
+    if operation not in _SUPPORTED_OPERATIONS:
         raise UnsupportedOperationError("operation is not supported")
-    checked_parameters = _validated_parameters(parameters)
+    checked_parameters = _validated_parameters_for(operation, parameters)
     expected_display = _display_for(operation, checked_parameters)
     if not isinstance(display, Mapping) or set(display) != set(expected_display):
         raise MalformedActionError("action display must have exactly the derived fields")
@@ -226,6 +243,42 @@ def _validated_action(value: object) -> dict[str, object]:
         "execution_parameters": checked_parameters,
         "display": expected_display,
     }
+
+
+def _require_repository(value: object) -> str:
+    if type(value) is not str or not _REPOSITORY.fullmatch(value):
+        raise MalformedActionError("repository is invalid")
+    return value
+
+
+def _require_sha(value: object, name: str) -> str:
+    if type(value) is not str or not _HEAD_SHA.fullmatch(value):
+        raise MalformedActionError(f"{name} is invalid")
+    return value
+
+
+def _require_branch(value: object, name: str) -> str:
+    if (
+        type(value) is not str
+        or not 1 <= len(value) <= 128
+        or not _BASE.fullmatch(value)
+        or ".." in value
+        or "//" in value
+        or value.endswith(("/", "."))
+        or any(part.endswith(".lock") for part in value.split("/"))
+    ):
+        raise MalformedActionError(f"{name} is invalid")
+    return value
+
+
+def _validated_parameters_for(operation: str, value: object) -> dict[str, object]:
+    if operation == _MERGE_OPERATION:
+        return _validated_parameters(value)
+    if operation == _PUSH_OPERATION:
+        return _validated_push_parameters(value)
+    if operation == _CREATE_PR_OPERATION:
+        return _validated_create_pr_parameters(value)
+    raise UnsupportedOperationError("operation is not supported")
 
 
 def _validated_parameters(value: object) -> dict[str, object]:
@@ -272,13 +325,51 @@ def _validated_parameters(value: object) -> dict[str, object]:
     return checked
 
 
+def _validated_push_parameters(value: object) -> dict[str, object]:
+    required = {"repository", "branch", "base_branch", "head_sha", "force"}
+    if not isinstance(value, Mapping) or set(value) != required:
+        raise MalformedActionError("execution parameters must match the closed push profile")
+    force = value["force"]
+    if type(force) is not bool:
+        raise MalformedActionError("force is invalid")
+    return {
+        "repository": _require_repository(value["repository"]),
+        "branch": _require_branch(value["branch"], "branch"),
+        "base_branch": _require_branch(value["base_branch"], "base_branch"),
+        "head_sha": _require_sha(value["head_sha"], "head_sha"),
+        "force": force,
+    }
+
+
+def _validated_create_pr_parameters(value: object) -> dict[str, object]:
+    required = {"repository", "head_branch", "base_branch", "head_sha", "title_body_sha256"}
+    if not isinstance(value, Mapping) or set(value) != required:
+        raise MalformedActionError(
+            "execution parameters must match the closed create_pr profile"
+        )
+    title_body_sha256 = value["title_body_sha256"]
+    if type(title_body_sha256) is not str or not _DIGEST.fullmatch(title_body_sha256):
+        raise MalformedActionError("title_body_sha256 is invalid")
+    return {
+        "repository": _require_repository(value["repository"]),
+        "head_branch": _require_branch(value["head_branch"], "head_branch"),
+        "base_branch": _require_branch(value["base_branch"], "base_branch"),
+        "head_sha": _require_sha(value["head_sha"], "head_sha"),
+        "title_body_sha256": title_body_sha256,
+    }
+
+
 def _validate_action_id(value: object) -> None:
     if type(value) is not str or not _ACTION_ID.fullmatch(value):
         raise MalformedActionError("action_id is invalid")
 
 
 def _display_for(operation: object, parameters: object) -> dict[str, object]:
-    if operation != "github.merge_pr":
+    if operation == _PUSH_OPERATION:
+        return _push_display(parameters)
+    if operation == _CREATE_PR_OPERATION:
+        return _create_pr_display(parameters)
+    if operation != _MERGE_OPERATION:
         raise UnsupportedOperationError("operation is not supported")
     checked = _validated_parameters(parameters)
     repository = checked["repository"]
@@ -298,6 +389,57 @@ def _display_for(operation: object, parameters: object) -> dict[str, object]:
         "excluded_operations": list(_EXCLUDED_OPERATIONS),
         "consequence_if_approved": (
             f"PR #{pull_request} changes will be integrated into {expected_base}."
+        ),
+    }
+
+
+def _push_display(parameters: object) -> dict[str, object]:
+    checked = _validated_push_parameters(parameters)
+    repository = checked["repository"]
+    branch = checked["branch"]
+    base_branch = checked["base_branch"]
+    head_sha = checked["head_sha"]
+    force = checked["force"]
+    if force:
+        excluded = list(_PUSH_FORCE_EXCLUDED_OPERATIONS)
+        consequence = (
+            f"Branch {branch} in {repository} will be force-updated to commit {head_sha}."
+        )
+    else:
+        excluded = list(_PUSH_EXCLUDED_OPERATIONS)
+        consequence = (
+            f"Commit {head_sha} will be pushed to {branch} in {repository}; "
+            "a non-fast-forward update will be refused."
+        )
+    return {
+        "target": f"push {head_sha} -> {branch}",
+        "scope": (
+            f"repository={repository}; branch={branch}; base_branch={base_branch}; "
+            f"head_sha={head_sha}; force={'true' if force else 'false'}"
+        ),
+        "excluded_operations": excluded,
+        "consequence_if_approved": consequence,
+    }
+
+
+def _create_pr_display(parameters: object) -> dict[str, object]:
+    checked = _validated_create_pr_parameters(parameters)
+    repository = checked["repository"]
+    head_branch = checked["head_branch"]
+    base_branch = checked["base_branch"]
+    head_sha = checked["head_sha"]
+    title_body_sha256 = checked["title_body_sha256"]
+    return {
+        "target": f"new PR {head_branch} -> {base_branch}",
+        "scope": (
+            f"repository={repository}; head_branch={head_branch}; "
+            f"base_branch={base_branch}; head_sha={head_sha}; "
+            f"title_body_sha256={title_body_sha256}"
+        ),
+        "excluded_operations": list(_CREATE_PR_EXCLUDED_OPERATIONS),
+        "consequence_if_approved": (
+            f"A pull request from {head_branch} into {base_branch} "
+            f"will be opened in {repository}."
         ),
     }
 

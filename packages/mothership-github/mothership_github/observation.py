@@ -87,6 +87,70 @@ class GitHubObservationAdapter:
             raise public.GitHubObservationError("invalid commit response")
         return data
 
+    def fetch_branch_ref(self, repository: str, branch: str) -> dict:
+        """Fetch one exact branch ref object without following redirects."""
+        if type(repository) is not str:
+            raise ValueError("repository must be owner/repo text")
+        repo = public.parse_github_repository("https://github.com/" + repository)
+        if type(branch) is not str or not branch:
+            raise ValueError("branch must be branch text")
+        public._safe_text(branch, 'branch')
+        request = Request(
+            f"{self._base_url}/repos/{repo.owner}/{repo.repo}/git/ref/heads/{branch}",
+            method="GET",
+            headers={
+                "Accept": "application/vnd.github+json",
+                "X-GitHub-Api-Version": "2022-11-28",
+                "User-Agent": self._user_agent,
+            },
+        )
+        if self._token:
+            request.add_header("Authorization", f"Bearer {self._token}")
+
+        def open_once(req, *, timeout):
+            return self._opener(req, timeout=self._timeout)
+
+        data = public._fetch_json(request, opener=open_once)
+        if type(data) is not dict:
+            raise public.GitHubObservationError("invalid branch ref response")
+        return data
+
+    def fetch_pull_requests_for_head(self, repository: str, head_branch: str,
+                                     base_branch: str) -> list:
+        """Fetch the bounded PR list for one exact head/base pair."""
+        if type(repository) is not str:
+            raise ValueError("repository must be owner/repo text")
+        repo = public.parse_github_repository("https://github.com/" + repository)
+        for value, field in ((head_branch, 'head_branch'), (base_branch, 'base_branch')):
+            if type(value) is not str or not value:
+                raise ValueError(f"{field} must be branch text")
+            public._safe_text(value, field)
+        from urllib.parse import urlencode
+        query = urlencode({
+            "head": f"{repo.owner}:{head_branch}",
+            "base": base_branch,
+            "state": "all",
+        })
+        request = Request(
+            f"{self._base_url}/repos/{repo.owner}/{repo.repo}/pulls?{query}",
+            method="GET",
+            headers={
+                "Accept": "application/vnd.github+json",
+                "X-GitHub-Api-Version": "2022-11-28",
+                "User-Agent": self._user_agent,
+            },
+        )
+        if self._token:
+            request.add_header("Authorization", f"Bearer {self._token}")
+
+        def open_once(req, *, timeout):
+            return self._opener(req, timeout=self._timeout)
+
+        data = public._fetch_json(request, opener=open_once)
+        if type(data) is not list:
+            raise public.GitHubObservationError("invalid pull request list response")
+        return data
+
     def observe_candidate_pr(self, repository: str, pull_request: int) -> dict:
         data = self.fetch_pull_request(repository, pull_request)
         return {

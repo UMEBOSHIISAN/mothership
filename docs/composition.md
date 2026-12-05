@@ -227,7 +227,8 @@ evidence digest, missing finish, and uncertain outcome without automatic retry.
 A pure predicate or synthetic receipt cannot establish those host guarantees.
 Already-issued effects cannot be undone by a later revocation.
 
-Only `github.merge_pr` is currently executable through the bounded companion.
+Only the closed `github.merge_pr`, `github.push`, and `github.create_pr`
+profiles are currently executable through the bounded companion.
 A storage, device or other operation requires its own reviewed exact profile
 and separately configured executor. Do not relabel it as a GitHub operation,
 reconstruct a FrozenAction from JSON, or import a legacy adapter that supplies

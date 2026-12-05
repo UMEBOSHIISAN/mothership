@@ -84,6 +84,25 @@ class GitHubTransport(Protocol):
         """Perform the one allowed PUT and return bounded mutation facts."""
 
 
+class GitHubCreatePrTransport(Protocol):
+    """The minimal transport surface used by the create_pr executor."""
+
+    def find_open_pull_request(
+        self, repository: str, head_branch: str, base_branch: str
+    ) -> dict[str, Any] | None:
+        """Return normalized facts for the one open PR for head+base, or None."""
+
+    def create_pull_request(
+        self,
+        repository: str,
+        head_branch: str,
+        base_branch: str,
+        title: str,
+        body: str,
+    ) -> dict[str, Any]:
+        """Perform the one allowed POST and return bounded mutation facts."""
+
+
 class _StrictNoRedirectHandler(urllib.request.HTTPRedirectHandler):
     """Reject every redirect before urllib can issue a follow-up request."""
 
@@ -139,6 +158,18 @@ def _strict_json_object(raw: bytes) -> dict[str, object]:
     except Exception:
         raise _ResponseError from None
     if not isinstance(value, dict):
+        raise _ResponseError
+    return value
+
+
+def _strict_json_array(raw: bytes) -> list[object]:
+    if not raw:
+        raise _ResponseError
+    try:
+        value = jsonio.loads_strict(raw)
+    except Exception:
+        raise _ResponseError from None
+    if not isinstance(value, list):
         raise _ResponseError
     return value
 
@@ -266,6 +297,61 @@ def _mutation_response(response: object) -> dict[str, Any]:
     return _wire_mutation_result(data, status)
 
 
+def _create_failure(status: int, *, ambiguous: bool = False) -> dict[str, Any]:
+    result: dict[str, Any] = {
+        "http_status": status if status == 0 or 100 <= status <= 599 else 0,
+        "number": None,
+        "head_sha": None,
+    }
+    if ambiguous:
+        result["ambiguous"] = True
+    return result
+
+
+def _wire_create_result(data: Mapping[str, object], status: int) -> dict[str, Any]:
+    # Mirror the merge wire rules for the create endpoint: a rejection status
+    # classifies the request, and HTTP 201 still requires strong facts.
+    result = _create_failure(status)
+    ambiguous = status == 0 or status >= 500 or not (status == 201 or 300 <= status <= 499)
+    explicit_ambiguous = data.get("ambiguous", False)
+    if type(explicit_ambiguous) is not bool or explicit_ambiguous:
+        ambiguous = True
+
+    number = data.get("number", _MISSING)
+    if type(number) is int and not isinstance(number, bool) and number >= 1:
+        result["number"] = number
+    elif number is not _MISSING or status == 201:
+        if number is not None or status == 201:
+            ambiguous = True
+
+    head = data.get("head")
+    sha = head.get("sha") if isinstance(head, Mapping) else _MISSING
+    if type(sha) is str and _SHA_PATTERN.fullmatch(sha):
+        result["head_sha"] = sha
+    elif sha is not _MISSING or status == 201:
+        if sha is not None or status == 201:
+            ambiguous = True
+    if status == 201 and (
+        result["number"] is None
+        or result["head_sha"] is None
+        or type(explicit_ambiguous) is not bool
+    ):
+        return _create_failure(status, ambiguous=True)
+    if ambiguous:
+        result["ambiguous"] = True
+    return result
+
+
+def _create_response(response: object) -> dict[str, Any]:
+    """Inspect one bounded create body on ordinary and HTTPError responses."""
+    status = _status_code(response)
+    try:
+        data = _strict_json_object(_read_bounded(response))
+    except _ResponseError:
+        return _create_failure(status, ambiguous=True)
+    return _wire_create_result(data, status)
+
+
 def _validate_repository(repository: object) -> str:
     if type(repository) is not str or not _REPO_PATTERN.fullmatch(repository):
         raise ActionExecutionError("repository is invalid")
@@ -281,6 +367,23 @@ def _validate_pull_request(pull_request: object) -> int:
 def _validate_sha(value: object) -> str:
     if type(value) is not str or not _SHA_PATTERN.fullmatch(value):
         raise ActionExecutionError("expected_head_sha is invalid")
+    return value
+
+
+_BRANCH_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9._/-]*\Z")
+
+
+def _validate_branch(value: object, name: str) -> str:
+    if (
+        type(value) is not str
+        or not 1 <= len(value) <= 128
+        or not _BRANCH_PATTERN.fullmatch(value)
+        or ".." in value
+        or "//" in value
+        or value.endswith(("/", "."))
+        or any(part.endswith(".lock") for part in value.split("/"))
+    ):
+        raise ActionExecutionError(f"{name} is invalid")
     return value
 
 
@@ -503,10 +606,161 @@ class GitHubRestTransport:
         finally:
             _close(response)
 
+    def _build_query_request(
+        self, method: str, path: str, query: dict[str, str]
+    ) -> urllib.request.Request:
+        url = f"{self._base_url}/{path.lstrip('/')}?{urllib.parse.urlencode(query)}"
+        parsed = urllib.parse.urlsplit(url)
+        if (
+            parsed.scheme != "https"
+            or parsed.netloc != _ALLOWED_HOST
+            or parsed.fragment
+            or parsed.username is not None
+            or parsed.password is not None
+        ):
+            raise ActionExecutionError("request URL is outside the pinned GitHub origin")
+        request = urllib.request.Request(url, method=method)
+        request.add_header("Authorization", f"Bearer {self._token}")
+        request.add_header("Accept", "application/vnd.github+json")
+        request.add_header("User-Agent", self._user_agent)
+        request.add_header("X-GitHub-Api-Version", "2022-11-28")
+        return request
+
+    def find_open_pull_request(
+        self, repository: str, head_branch: str, base_branch: str
+    ) -> dict[str, Any] | None:
+        repository = _validate_repository(repository)
+        head_branch = _validate_branch(head_branch, "head_branch")
+        base_branch = _validate_branch(base_branch, "base_branch")
+        owner = repository.split("/", 1)[0]
+        request = self._build_query_request(
+            "GET",
+            f"repos/{repository}/pulls",
+            {"head": f"{owner}:{head_branch}", "base": base_branch, "state": "open"},
+        )
+        response: object | None = None
+        try:
+            response = self._opener.open(request, timeout=self._timeout)
+            status = _status_code(response)
+            if 300 <= status <= 399:
+                raise ActionPreflightError(
+                    reason_code="redirect_rejected", http_status=status
+                ) from None
+            if status < 200 or status >= 300:
+                reason_code = "http_error" if 100 <= status <= 599 else "unexpected_error"
+                raise ActionPreflightError(
+                    reason_code=reason_code, http_status=status
+                ) from None
+            try:
+                items = _strict_json_array(
+                    _read_bounded(response, preserve_transport_errors=True)
+                )
+            except (TimeoutError, ssl.SSLError, urllib.error.URLError, OSError) as error:
+                raise ActionPreflightError(
+                    reason_code=_transport_reason_code(error), http_status=status
+                ) from None
+            except _ResponseError:
+                raise ActionPreflightError(
+                    reason_code="response_invalid", http_status=status
+                ) from None
+            if not items:
+                return None
+            if len(items) != 1 or not isinstance(items[0], Mapping):
+                raise ActionPreflightError(
+                    reason_code="response_invalid", http_status=status
+                ) from None
+            data = items[0]
+            number = data.get("number")
+            state = data.get("state")
+            head = data.get("head")
+            base = data.get("base")
+            if (
+                type(number) is not int
+                or number < 1
+                or state != "open"
+                or not isinstance(head, Mapping)
+                or not isinstance(base, Mapping)
+                or type(head.get("sha")) is not str
+                or _SHA_PATTERN.fullmatch(head["sha"]) is None
+                or head.get("ref") != head_branch
+                or base.get("ref") != base_branch
+            ):
+                raise ActionPreflightError(
+                    reason_code="response_invalid", http_status=status
+                ) from None
+            return {
+                "http_status": status,
+                "number": number,
+                "state": state,
+                "head_sha": head["sha"],
+                "head_ref": head["ref"],
+                "base_ref": base["ref"],
+            }
+        except ActionPreflightError:
+            raise
+        except urllib.error.HTTPError as error:
+            response = error
+            status = _status_code(error)
+            if 300 <= status <= 399:
+                raise ActionPreflightError(
+                    reason_code="redirect_rejected", http_status=status
+                ) from None
+            if 100 <= status <= 599:
+                raise ActionPreflightError(
+                    reason_code="http_error", http_status=status
+                ) from None
+            raise ActionPreflightError(reason_code="unexpected_error") from None
+        except (TimeoutError, ssl.SSLError, urllib.error.URLError, OSError) as error:
+            raise ActionPreflightError(
+                reason_code=_transport_reason_code(error)
+            ) from None
+        except Exception:
+            raise ActionPreflightError(reason_code="unexpected_error") from None
+        finally:
+            _close(response)
+
+    def create_pull_request(
+        self,
+        repository: str,
+        head_branch: str,
+        base_branch: str,
+        title: str,
+        body: str,
+    ) -> dict[str, Any]:
+        repository = _validate_repository(repository)
+        head_branch = _validate_branch(head_branch, "head_branch")
+        base_branch = _validate_branch(base_branch, "base_branch")
+        if type(title) is not str or not title:
+            raise ActionExecutionError("title is invalid")
+        if type(body) is not str:
+            raise ActionExecutionError("body is invalid")
+        payload: dict[str, object] = {
+            "title": title,
+            "body": body,
+            "head": head_branch,
+            "base": base_branch,
+        }
+        raw = json.dumps(payload, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+        request = self._build_request("POST", f"repos/{repository}/pulls", body=raw)
+        response: object | None = None
+        try:
+            response = self._opener.open(request, timeout=self._timeout)
+            return _create_response(response)
+        except urllib.error.HTTPError as error:
+            response = error
+            return _create_response(error)
+        except (TimeoutError, urllib.error.URLError, _ResponseError):
+            return _create_failure(0, ambiguous=True)
+        except Exception:
+            return _create_failure(0, ambiguous=True)
+        finally:
+            _close(response)
+
 
 __all__ = [
     "ActionExecutionError",
     "ActionPreflightError",
+    "GitHubCreatePrTransport",
     "GitHubRestTransport",
     "GitHubTransport",
 ]

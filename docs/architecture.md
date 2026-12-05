@@ -51,7 +51,7 @@ live end-to-end workflow. In the current source:
 | OBSERVE | source-backed or external evidence input | caller and separately owned evidence surfaces |
 | PROPOSE | one closed, non-authorizing consequence proposal | Mothership schema and pure validator |
 | APPROVE | caller-attested human decision for one exact action | Mothership binding; human ceremony is external |
-| EXECUTE | exact consumed action applied to an external system | optional `mothership-github` source companion for `github.merge_pr`; outside Core |
+| EXECUTE | exact consumed action applied to an external system | optional `mothership-github` source companion for the closed `github.*` profiles; outside Core |
 | VERIFY | independent read-only observation after execution | optional GitHub companion read-back producer; Core validator remains separate |
 
 Supporting Source Health, Evidence Spine, Run Lineage, and Agent Decision
@@ -88,7 +88,7 @@ flowchart TD
     X -. resulting external state .-> V --> Q
 ```
 
-`freeze_action()` accepts an `action_id`, the closed `github.merge_pr` operation, and exact execution parameters. It
+`freeze_action()` accepts an `action_id`, one of the closed operations (`github.merge_pr`, `github.push`, `github.create_pr`), and exact execution parameters. It
 validates those parameters, derives the human display from them, freezes the action, computes `action_sha256`, and
 sets a fixed ten-minute deadline. A caller cannot inject display fields. In particular, `consequence_if_approved` is
 derived presentation; it is not executable input.
@@ -144,8 +144,9 @@ Actual external effects require a separately configured bounded executor. The
 Executor emits an `ExternalActionReceipt`; a separate read-only Verifier emits
 an `ExternalActionVerification`. The Core package ships neither producer; the
 v0 contracts below only validate and bind reports from those separate planes.
-The optional GitHub companion provides an explicit bounded read-back producer
-for its `github.merge_pr` profile; it remains outside Core and adds no
+The optional GitHub companion provides explicit bounded read-back producers
+for its `github.merge_pr`, `github.push`, and `github.create_pr` profiles;
+they remain outside Core and add no
 authority or mutation.
 
 The optional [GitHub companion](../packages/mothership-github/README.md) and
@@ -175,7 +176,8 @@ their data stores into Core:
 | Outcome to verification | Observe the resulting external state separately and bind that report to the exact action and receipt. | Specialized validators check the declared binding and evidence requirements; they do not perform or authenticate the observation. |
 
 These are responsibilities of an integration, not additional APIs or automatic
-runtime connections. Core currently supports only `github.merge_pr`; it does
+runtime connections. Core currently supports the closed `github.merge_pr`,
+`github.push`, and `github.create_pr` profiles; it does
 not authorize arbitrary application writes, exports, or clipboard transfers.
 For example, a local copy event alone cannot prove that another application
 saved the intended content. A local success receipt must not be presented as

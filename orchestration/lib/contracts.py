@@ -191,6 +191,23 @@ def _validate_schema(value: object, schema: object) -> object:
             raise ContractError("schema enum declaration is invalid")
         if not any(_json_equal(value, option) for option in options):
             raise ContractError("value is outside enum")
+    if "oneOf" in schema:
+        options = schema["oneOf"]
+        if (
+            type(options) is not list
+            or not options
+            or any(type(option) is not dict for option in options)
+        ):
+            raise ContractError("schema oneOf declaration is invalid")
+        matches = 0
+        for option in options:
+            try:
+                _validate_schema(value, option)
+            except ContractError:
+                continue
+            matches += 1
+        if matches != 1:
+            raise ContractError("value does not match exactly one schema")
     if "type" in schema:
         _validate_declared_type(value, schema["type"])
     if type(value) is dict:

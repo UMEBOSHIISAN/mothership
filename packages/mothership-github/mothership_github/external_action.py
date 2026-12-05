@@ -74,8 +74,7 @@ def build_external_action_receipt(
         if finish["outcome"] == "success":
             status = "SUCCESS"
         elif finish["outcome"] == "failure":
-            outcome, _ = executor._normalized_observation(finish["observation"])
-            if outcome == "failure":
+            if executor._stored_failure_outcome(finish["observation"]) == "failure":
                 status = "FAILED"
 
         result = {
