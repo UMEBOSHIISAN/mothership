@@ -11,7 +11,7 @@ companion semantics or enter the current Action Authority path.
 ## Portable action review schemas
 
 The `0.5.0.dev0` source candidate added two closed contract kinds for the pure
-`mothership.action_review` API. The unpublished `0.5.0.dev1` candidate adds a
+`mothership.action_review` API. The published `0.5.0.dev1` prerelease (2026-12-04) adds a
 reviewed approval v1 row with the request ID, digest, and closed host context;
 the optional companion is paired at `0.3.0.dev1`. Published releases remain
 separate revisions. These schemas

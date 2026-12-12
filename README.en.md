@@ -1,9 +1,9 @@
 # Mothership
 
-> The current unpublished source candidate is Core `0.5.0.dev1`, companion `0.3.0.dev1`, and adapters `0.1.0.dev1`.
-> The published prerelease is `v0.5.0.dev0`; the stable release is `v0.4.2`. One isolated live path is not general operational assurance.
+> The latest published prerelease is `v0.5.0.dev1` (published 2026-12-04; Core `0.5.0.dev1`, companion `0.3.0.dev1`, adapters `0.1.0.dev1`; seven Release assets).
+> The previous prerelease is `v0.5.0.dev0`; the stable release is `v0.4.2`. One isolated live path is not general operational assurance.
 
-[日本語](README.md) · [v0.5.0.dev0 prerelease](https://github.com/UMEBOSHIISAN/mothership/releases/tag/v0.5.0.dev0) · [v0.4.2 stable](https://github.com/UMEBOSHIISAN/mothership/releases/tag/v0.4.2) ·
+[日本語](README.md) · [v0.5.0.dev1 prerelease](https://github.com/UMEBOSHIISAN/mothership/releases/tag/v0.5.0.dev1) · [v0.5.0.dev0 prerelease](https://github.com/UMEBOSHIISAN/mothership/releases/tag/v0.5.0.dev0) · [v0.4.2 stable](https://github.com/UMEBOSHIISAN/mothership/releases/tag/v0.4.2) ·
 [CI](https://github.com/UMEBOSHIISAN/mothership/actions)
 
 <p align="center">
@@ -140,7 +140,7 @@ Read an already-retained evidence bundle first with
 already exist; this command does not create or fetch a bundle. An absent file
 does not prove that an operation or verification never occurred.
 
-For the published wheels, use the [dev0 installation recipe](docs/installation.md#wheel-install).
+For the published wheels, use the [installation recipes](docs/installation.md#wheel-install) (dev1 and dev0).
 To reproduce a previous source-pinned candidate, use
 [Reproduce the fixed source candidate](docs/host-adapters.md#try-the-current-candidate)
 and its recorded SHA. That optional same-checkout setup builds Core, companion,
@@ -149,7 +149,7 @@ The published [v0.5.0.dev0 prerelease](https://github.com/UMEBOSHIISAN/mothershi
 reader supports legacy/v1 formats, expected action/input SHA-256 checks, and bounded rejection explanations.
 Use the [three-wheel installation guide](docs/installation.md#wheel-install), which names the exact public wheel assets and verifies their matching entries.
 The Release asset `SHA256SUMS` lists three wheels and three sdists. The repository-root file with the same name inventories tracked source files; do not use it to verify release wheels.
-The request-binding ledger, six-value new merge profile with base commit SHA, and pre-dispatch expiry check are unpublished dev1 additions.
+The dev1 reader adds the following on top of dev0: `--human` output shows `expected_base_sha` on the target line (#86); saved results without an execution record show the binding as `not supplied`, including the older format (#87); each kind of incomplete saved result gets a conclusion and a next place to check (#88); `reconciliation_required` without a Receipt gets steps for tracing the attempt record (#89). For the conclusion that distinguishes Receipt `FAILED` with Verification `CONFIRMED` (#90), see the [saved-results guide](examples/saved-results/README.en.md). The request-binding ledger, six-value new merge profile with base commit SHA, and pre-dispatch expiry check are also dev1 additions, not in dev0.
 Historical reproduction pins remain separate.
 
 The reference consumer's `--save-result` writes a different format: `result.jsonl`.
@@ -264,23 +264,23 @@ records the implementation, local checks, and qualification limits for eight
 bounded routes. The [host adapter guide](docs/host-adapters.md) shows the
 same-checkout setup and exact method seams.
 
-### Published dev0 and unpublished dev1 boundaries
+### Published dev0 and dev1 boundaries
 
-This table separates the public wheels from the current unpublished source candidate.
+This table separates the public dev0 wheels from the public dev1 wheels.
 
 * **Saved-result reader:** public dev0 supports legacy/v1, expected action/input SHA-256 checks, and bounded rejection explanations.
-  Unpublished dev1 retains the same behavior. Matching digests do not authenticate source, freshness, or completion.
+  Published dev1 retains this behavior and adds the `expected_base_sha` target line (#86), `not supplied` binding display including the older format (#87), a conclusion and next check per incomplete result (#88), attempt-record tracing for `reconciliation_required` without a Receipt (#89), and a distinct conclusion for Receipt `FAILED` with Verification `CONFIRMED` (#90). Matching digests do not authenticate source, freshness, or completion.
 * **Review records:** dev0 retains the request in the live Session to validate its response; it does not persist request binding.
-  Unpublished dev1 records and rechecks request ID, digest, and host context for reviewed Sessions.
+  Dev1 records and rechecks request ID, digest, and host context for reviewed Sessions.
   Neither authenticates human identity or signatures.
 * **New merge target:** dev0 fixes five `github.merge_pr` values, including the base branch but not the base commit SHA.
   Dev1 adds base SHA as a sixth value and checks it before dispatch. GitHub PUT is not atomic, so a race remains.
 * **Expiry:** dev0 rechecks after preflight and before consume, but not immediately before PUT.
   Dev1 rechecks base state and expiry immediately before dispatch. GitHub provides no atomic receive-time deadline.
 
-The following limits table describes the unpublished dev1 source candidate, not the public dev0 release. Use the table above and the release assets for dev0 scope.
+The following limits table describes the published dev1 release, not dev0. Use the table above and the release assets for dev0 scope.
 
-| Area | Implemented in the unpublished dev1 source candidate | Not implemented or certified |
+| Area | Implemented in published dev1 | Not implemented or certified |
 | --- | --- | --- |
 | identity | caller-attested decisions | human identity authentication |
 | decision events | multiple events per action; reviewed Sessions also record request binding | human identity authentication, supersession, or revocation |
@@ -300,7 +300,7 @@ The reviewed Session stores the original request ID, digest, and host context in
 a v1 ledger row and rechecks them on read. Direct Core v0 decisions and older
 records remain readable; none of these rows authenticate a human identity.
 
-## Current reference profile (unpublished dev1 source)
+## Current reference profile (dev1)
 
 The first current reference profile is `github.merge_pr`.
 It is not the identity or full intended use of Mothership. It is the first
@@ -417,14 +417,14 @@ review API and preserved v0.4.2 boundary, an optional GitHub companion with
 an exact Core dependency, and optional matching adapters. The public reader
 supports legacy/v1 saved results, expected action/input digests, and bounded
 rejection explanations. Its tag resolves to
-`f63f86f76155381ae4e9847d4c49a9efaa4bda9f`. It does not include dev1's
+`f63f86f76155381ae4e9847d4c49a9efaa4bda9f`. It does not include the dev1
 request-binding ledger, base-SHA merge parameter, or immediate pre-dispatch
 expiry check. Check main HEAD and the published tag separately. The v0.4.2
 wheel and tag are unchanged.
 
-### Unpublished candidate: Core 0.5.0.dev1 + companion 0.3.0.dev1 + adapters 0.1.0.dev1
+### Published dev1: Core 0.5.0.dev1 + companion 0.3.0.dev1 + adapters 0.1.0.dev1
 
-This source candidate contains Core `0.5.0.dev1`, which
+The [v0.5.0.dev1 prerelease](https://github.com/UMEBOSHIISAN/mothership/releases/tag/v0.5.0.dev1) (published 2026-12-04, tag `v0.5.0.dev1`, seven Release assets) contains Core `0.5.0.dev1`, which
 preserves the v0.4.2 boundary and adds the portable review API, plus an optional
 GitHub companion `0.3.0.dev1` that requires that exact Core version, plus the
 optional same-checkout adapters package `0.1.0.dev1`. Check the tag and assets
@@ -601,7 +601,7 @@ compatibility and history. They are not the current Authority Core path.
 Published v0.4.2 was a docs-only release and remains the historical public
 baseline. The published `v0.5.0.dev0` prerelease retained the Authority Core runtime
 contracts and added the portable review API, documentation, and imagery. The
-current unpublished `v0.5.0.dev1` candidate preserves old-record read
+published `v0.5.0.dev1` prerelease (2026-12-04) preserves old-record read
 compatibility and requires six parameters, including the base commit SHA, for
 new live merge issuance. The portable review API arrived after v0.4.2.
 

@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.5.0.dev1 — reviewed decision binding and merge preconditions (unpublished)
+## 0.5.0.dev1 — reviewed decision binding and merge preconditions (2026-12-04)
 
 - Record retained review request ID, canonical digest and closed host context in
   a new v1 approval ledger row. Revalidate the binding on ledger and evidence
@@ -14,8 +14,25 @@
   one PUT. A late or drifted attempt remains unresolved without a PUT, retry,
   reconsume, or authority renewal. The check does not prove GitHub received the
   request before expiry.
+- Add the public API `record_reviewed_action_decision` (#81).
+- Compatibility-affecting change (#81): the host-side GET response must now
+  include `base_sha`, and the Agents SDK, OpenClaw and owner entry points require
+  the `expected_base_sha` argument.
+- Add diagnostic phases `pre_dispatch_guard`, `pre_dispatch_guard_transport` and
+  `pre_dispatch_guard_returned` (#81).
+- Add the read-back reason `base_sha_mismatch` and its guidance text (#81).
+- Show `expected_base_sha` on the target line of `--human` output (#86).
+- Show the binding as `not supplied` for saved results without an execution
+  record, including the older format (#87).
+- Give a conclusion and the next place to check for each kind of incomplete
+  saved result (#88).
+- For `reconciliation_required` without a Receipt, add steps for tracing the
+  attempt record (#89).
+- Add a conclusion sentence that distinguishes Receipt `FAILED` with Verification
+  `CONFIRMED` (#90).
 - Pair Core `0.5.0.dev1`, companion `0.3.0.dev1`, and adapters `0.1.0.dev1`
   from one checkout. The published `v0.5.0.dev0` assets are unchanged.
+- Published 2026-12-04 as tag `v0.5.0.dev1` with seven Release assets.
 
 ## 0.5.0.dev0 — portable action review candidate
 

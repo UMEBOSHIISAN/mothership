@@ -1,7 +1,7 @@
-# Mothership GitHub companion — local candidate
+# Mothership GitHub companion
 
-Version 0.3.0.dev1 requires Core 0.5.0.dev1 exactly. This is an unpublished
-integration candidate, not a live-operation proof. The published dev0 pair is
+Version 0.3.0.dev1 requires Core 0.5.0.dev1 exactly. It is published in the
+`v0.5.0.dev1` prerelease (2026-12-04); it is not a live-operation proof. The published dev0 pair is
 a separate historical revision.
 
 To try the current runtime, use the [pinned candidate installation](../../docs/host-adapters.md#try-the-current-candidate).

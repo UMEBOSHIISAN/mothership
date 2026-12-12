@@ -1,9 +1,9 @@
 # Mothership
 
-> 現在の未公開ソース候補はCore `0.5.0.dev1`、companion `0.3.0.dev1`、adapters `0.1.0.dev1`です。
-> 公開済みprereleaseは`v0.5.0.dev0`、安定版は`v0.4.2`です。隔離した1件の実証は一般運用の保証ではありません。
+> 公開済みの最新prereleaseは`v0.5.0.dev1`（2026-12-04公開、Core `0.5.0.dev1`、companion `0.3.0.dev1`、adapters `0.1.0.dev1`、Release asset 7点）です。
+> 前のprereleaseは`v0.5.0.dev0`、安定版は`v0.4.2`です。隔離した1件の実証は一般運用の保証ではありません。
 
-[English](README.en.md) · [v0.5.0.dev0 開発版](https://github.com/UMEBOSHIISAN/mothership/releases/tag/v0.5.0.dev0) · [v0.4.2 安定版](https://github.com/UMEBOSHIISAN/mothership/releases/tag/v0.4.2) ·
+[English](README.en.md) · [v0.5.0.dev1 開発版](https://github.com/UMEBOSHIISAN/mothership/releases/tag/v0.5.0.dev1) · [v0.5.0.dev0 開発版](https://github.com/UMEBOSHIISAN/mothership/releases/tag/v0.5.0.dev0) · [v0.4.2 安定版](https://github.com/UMEBOSHIISAN/mothership/releases/tag/v0.4.2) ·
 [CI](https://github.com/UMEBOSHIISAN/mothership/actions)
 
 <p align="center">
@@ -112,14 +112,15 @@ PR本文には実行前の保留記述が残っています。後日の実行記
 
 最初の読み取り経路は、呼出し元が保持・exportした既存の記録をターミナルで読む方法です。
 Python 3.12以上と、同じcheckoutのCore・companion・adaptersが必要です。
-公開済みwheelを使う場合は、[導入ガイドのdev0手順](docs/installation.md#wheel-install)を使います。
+公開済みwheelを使う場合は、[導入ガイドのwheel手順](docs/installation.md#wheel-install)（dev1・dev0）を使います。
 sourceから同じ3 packageを構築して過去の候補を再現する場合は、
 [host adapter guideの固定source setup](docs/host-adapters.md#try-the-current-candidate)に記録されたSHAを使います。
 公開済みの[v0.5.0.dev0 prerelease](https://github.com/UMEBOSHIISAN/mothership/releases/tag/v0.5.0.dev0)のreaderは、
 legacy/v1形式、期待する操作digest・入力bytesのSHA-256照合、拒否理由の限定表示に対応します。
 [3-wheelの導入手順](docs/installation.md#wheel-install)には、公開assetの正確なwheel名と照合手順があります。
 Release assetの`SHA256SUMS`は3 wheelと3 sdistの一覧です。リポジトリrootの同名ファイルは追跡source filesの一覧で、配布wheelの照合には使いません。
-未公開dev1だけのrequest binding台帳記録、base commit SHAを含む新規merge操作、PUT直前の期限再検査はdev0に含まれません。
+dev1のreaderは、dev0の機能に加えて次を表示します。`--human`出力のtarget行に`expected_base_sha`を表示します（#86）。実行記録がない保存結果では、旧形式でもbindingを`not supplied`と表示します（#87）。不完全な保存結果ごとに、結論と次の確認先を示します（#88）。`reconciliation_required`でReceiptがない場合は、attempt記録の追跡手順を示します（#89）。Receipt `FAILED`とVerification `CONFIRMED`の組を区別する結論文は、[saved-resultsの読み方](examples/saved-results/README.md)を参照してください（#90）。
+request binding台帳記録、base commit SHAを含む新規merge操作、PUT直前の期限再検査もdev1の追加で、dev0には含まれません。
 過去再現用の旧pinは別に保持しています。
 
 コマンド: `mothership-evidence inspect --human < existing-bundle.json`
@@ -224,12 +225,12 @@ AIチャットアプリや完成済みの業務システムではありません
 [integration catalog](docs/integrations.md)、実装方法をまとめた
 [host adapter guide](docs/host-adapters.md) を追加しています。
 
-### 公開dev0と未公開dev1の範囲
+### 公開dev0とdev1の範囲
 
-次の表は、公開済みwheelと現在の未公開sourceを混同しないための差分です。
+次の表は、公開済みdev0・dev1のwheelの差分です。
 
 * **保存結果reader:** 公開dev0はlegacy/v1を読み、期待するaction/input SHA-256を照合します。
-  拒否理由も限定表示します。未公開dev1は同じreader機能を維持します。
+  拒否理由も限定表示します。公開済みdev1はこの機能を維持したうえで、target行の`expected_base_sha`表示（#86）、旧形式を含む`not supplied`表示（#87）、不完全な結果ごとの結論と次の確認先（#88）、attempt記録の追跡手順（#89）、Receipt `FAILED` + Verification `CONFIRMED`の区別（#90）を追加しています。
   digest一致は出所・鮮度・完了の認証ではありません。
 * **review記録:** dev0はlive Sessionでrequestを保持し、応答を照合します。
   request bindingはauthority台帳に残りません。
@@ -239,12 +240,12 @@ AIチャットアプリや完成済みの業務システムではありません
   dev1はbase SHAを6値目に加え、dispatch前に照合します。
   GitHub PUTにbase SHAの原子的条件はなく、競合は残ります。
 * **expiry:** dev0はpreflight後・consume前に再検査しますが、PUT直前には検査しません。
-  未公開dev1はbase状態と期限をdispatch直前に再検査します。GitHub受信時刻の原子的保証はありません。
+  dev1はbase状態と期限をdispatch直前に再検査します。GitHub受信時刻の原子的保証はありません。
 
-以下の制約表は未公開dev1のsource candidateを対象とします。
+以下の制約表は公開済みdev1を対象とします。
 公開済みdev0の機能範囲は上の説明とRelease assetを参照してください。
 
-| 項目 | 未公開dev1候補で実装していること | 実装・認証していないこと |
+| 項目 | dev1で実装していること | 実装・認証していないこと |
 | --- | --- | --- |
 | identity | caller-attested decisionを保持 | 人間の本人確認は行いません |
 | decision event | 同じactionへ複数のdecision eventを記録できる。reviewed Sessionはrequest bindingも記録する | 人間の本人認証、supersede、revoke |
@@ -262,7 +263,7 @@ AIチャットアプリや完成済みの業務システムではありません
 reviewed Sessionのv1台帳には、元requestのID・digest・host contextを記録して再読時に照合します。
 直接Coreのv0判断記録と旧記録は読めますが、どちらも人間本人の認証にはなりません。
 
-## 現在の参照profile（未公開dev1 source）
+## 現在の参照profile（dev1）
 
 最初のcurrent reference profileは `github.merge_pr` です。
 これはMothershipの用途全体ではなく、6つの実行パラメータの固定、判断との照合、
@@ -394,12 +395,12 @@ v0.4.2の境界を保持してportable review APIを加えたCore、厳密なバ
 同じ版の任意adaptersを、3 wheel・3 sdistとして配布しています。
 tagは `f63f86f76155381ae4e9847d4c49a9efaa4bda9f` です。
 この公開版のreaderにはlegacy/v1形式、期待するaction/input digest照合、限定された拒否説明が含まれます。
-新規mergeのbase commit SHA固定、review request bindingの台帳記録、PUT直前の期限再検査は未公開dev1の追加です。
+新規mergeのbase commit SHA固定、review request bindingの台帳記録、PUT直前の期限再検査はdev1の追加です。
 mainのHEADと公開tagは別々に確認してください。v0.4.2のwheelやtagは変更されません。
 
-### 未公開候補: Core 0.5.0.dev1 + companion 0.3.0.dev1 + adapters 0.1.0.dev1
+### 公開済みdev1: Core 0.5.0.dev1 + companion 0.3.0.dev1 + adapters 0.1.0.dev1
 
-このソース候補には、v0.4.2の境界を保持してportable review APIを加えた
+[v0.5.0.dev1](https://github.com/UMEBOSHIISAN/mothership/releases/tag/v0.5.0.dev1)（2026-12-04公開、tag `v0.5.0.dev1`、Release asset 7点）には、v0.4.2の境界を保持してportable review APIを加えた
 Core `0.5.0.dev1`、それに厳密に依存する任意導入のGitHub companion
 `0.3.0.dev1`、および同じcheckoutで利用する任意導入のadapters
 `0.1.0.dev1`が含まれます。公開配布物とソースの対応は、
@@ -539,7 +540,7 @@ Frontdoor、WGM、Router、Secretaryのprotocolはlegacy 0.2互換と履歴の�
 
 公開済みv0.4.2（歴史的な公開ベースライン）はdocs-onlyのリリースでした。
 公開済みprerelease `v0.5.0.dev0` はAuthority Coreのruntime契約を保ち、portable review APIと文書・画像を追加しました。
-現在の未公開候補 `v0.5.0.dev1` は旧記録の読取互換を保ち、新規live mergeでbase commit SHAを含む6値を要求します。
+公開済みprerelease `v0.5.0.dev1`（2026-12-04）は旧記録の読取互換を保ち、新規live mergeでbase commit SHAを含む6値を要求します。
 portable review APIはv0.4.2以後に追加されました。
 
 公開済みv0.4.2（歴史的な公開ベースライン）が提供したのは、ひとつの対応済み外部操作を固定し、

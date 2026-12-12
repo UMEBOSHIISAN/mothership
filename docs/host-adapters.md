@@ -11,10 +11,10 @@ examples below use synthetic transport and caller-provided context; they do not
 use API keys, account login, or a live GitHub endpoint. The explicit `readback`
 route is documented separately below.
 
-The unpublished dev1 source candidate requires `expected_base_sha` for every
+The published dev1 release (`v0.5.0.dev1`, 2026-12-04) requires `expected_base_sha` for every
 new live merge action and retains historical five-field records for reading.
 The fixed install recipe below deliberately reproduces the older dev0 source
-snapshot; it does not install this working candidate.
+snapshot; it does not install the current dev1 release or main.
 
 ## Install the source candidate in one checkout
 

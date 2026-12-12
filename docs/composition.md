@@ -1,9 +1,9 @@
 # Composition guide
 
-**Current status: unpublished Core `0.5.0.dev1`, optional companion `0.3.0.dev1`, and
-optional adapters `0.1.0.dev1` source candidate; published `v0.5.0.dev0`, historical `v0.4.2` and 0.2
-provenance remain separate.** The candidate pairing is not a published release
-or host-runtime integration.
+**Current status: published (2026-12-04, tag `v0.5.0.dev1`) Core `0.5.0.dev1`, optional companion `0.3.0.dev1`, and
+optional adapters `0.1.0.dev1`; published `v0.5.0.dev0`, historical `v0.4.2` and 0.2
+provenance remain separate.** The published pairing is a prerelease, not a
+host-runtime integration.
 
 Mothership is the Consequential Authority Plane in a three-product UME Stack:
 
