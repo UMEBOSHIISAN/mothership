@@ -14,7 +14,7 @@ walkthrough is a source-checkout example and is not part of either the v0.4.1
 or v0.4.2 release tag or wheel.
 
 The published v0.4.2 release remains the historical stable baseline. The
-published `v0.5.0.dev0` prerelease and the unpublished dev1 source candidate
+published `v0.5.0.dev0` and `v0.5.0.dev1` (2026-12-04) prereleases
 are separate revisions. The remote default branch includes the portable review
 API merged through PR #43 and readback / inspect-sidecar functionality merged
 through PR #45. A main checkout and a published release tag are separate
@@ -148,11 +148,17 @@ IPv6 socket attempts returned `EACCES`. This record covers offline interpretatio
 of these synthetic inputs on the two environments listed above. Human acceptance
 and live execution remain separate.
 
-### Unpublished v0.5.0.dev1 source candidate
+### Published v0.5.0.dev1: three-wheel reader
 
-The following names describe an unpublished source candidate, not Release assets.
-Use them only after building and reviewing all three wheels from the same fixed
-source checkout and checking their separate artifact hashes:
+Download the three wheel assets and the `SHA256SUMS` asset from the
+[v0.5.0.dev1 GitHub Release](https://github.com/UMEBOSHIISAN/mothership/releases/tag/v0.5.0.dev1)
+(published 2026-12-04, tag `v0.5.0.dev1`, seven assets) into one directory.
+Compare each wheel's SHA-256 with its entry in that Release asset `SHA256SUMS`
+before installing, for example with `sha256sum -c --ignore-missing SHA256SUMS`.
+The dev0 `verify_wheels.py` above works for dev1 after replacing the names and
+digests with the dev1 values from the Release `SHA256SUMS`.
+
+Install the verified files with:
 
 ```sh
 python3.12 -m venv .venv
@@ -165,7 +171,7 @@ python3.12 -m venv .venv
 .venv/bin/mothership-evidence inspect-result --help
 ```
 
-For a source-pinned installation without a published candidate, use the
+For a source-pinned installation, use the
 [fixed source setup](host-adapters.md#try-the-current-candidate). Optional SDK
 extras remain opt-in.
 

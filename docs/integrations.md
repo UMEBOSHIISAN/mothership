@@ -1,6 +1,6 @@
 # Integration catalog
 
-**Status: bounded unpublished source-candidate catalog for Core `0.5.0.dev1`, companion
+**Status: bounded catalog, published with `v0.5.0.dev1` (2026-12-04), for Core `0.5.0.dev1`, companion
 `0.3.0.dev1`, and optional adapters `0.1.0.dev1`.** The catalog records eight
 finite routes around one exact action profile. A local check demonstrates the
 selected seam and its retained state; it does not certify a provider, gateway,
