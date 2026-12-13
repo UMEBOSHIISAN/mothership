@@ -119,7 +119,11 @@ sourceから同じ3 packageを構築して過去の候補を再現する場合�
 legacy/v1形式、期待する操作digest・入力bytesのSHA-256照合、拒否理由の限定表示に対応します。
 [3-wheelの導入手順](docs/installation.md#wheel-install)には、公開assetの正確なwheel名と照合手順があります。
 Release assetの`SHA256SUMS`は3 wheelと3 sdistの一覧です。リポジトリrootの同名ファイルは追跡source filesの一覧で、配布wheelの照合には使いません。
-dev1のreaderは、dev0の機能に加えて次を表示します。`--human`出力のtarget行に`expected_base_sha`を表示します（#86）。実行記録がない保存結果では、旧形式でもbindingを`not supplied`と表示します（#87）。不完全な保存結果ごとに、結論と次の確認先を示します（#88）。`reconciliation_required`でReceiptがない場合は、attempt記録の追跡手順を示します（#89）。Receipt `FAILED`とVerification `CONFIRMED`の組を区別する結論文は、[saved-resultsの読み方](examples/saved-results/README.md)を参照してください（#90）。
+dev1のreaderは、dev0の機能に加えて次を表示します。`--human`出力のtarget行に`expected_base_sha`を表示します（#86）。
+実行記録がない保存結果では、旧形式でもbindingを`not supplied`と表示します（#87）。不完全な保存結果ごとに、結論と次の確認先を示します（#88）。
+`reconciliation_required`でReceiptがない場合は、attempt記録の追跡手順を示します（#89）。
+Receipt `FAILED`とVerification `CONFIRMED`の組を区別する結論文は、
+[saved-resultsの読み方](examples/saved-results/README.md)を参照してください（#90）。
 request binding台帳記録、base commit SHAを含む新規merge操作、PUT直前の期限再検査もdev1の追加で、dev0には含まれません。
 過去再現用の旧pinは別に保持しています。
 
@@ -230,7 +234,9 @@ AIチャットアプリや完成済みの業務システムではありません
 次の表は、公開済みdev0・dev1のwheelの差分です。
 
 * **保存結果reader:** 公開dev0はlegacy/v1を読み、期待するaction/input SHA-256を照合します。
-  拒否理由も限定表示します。公開済みdev1はこの機能を維持したうえで、target行の`expected_base_sha`表示（#86）、旧形式を含む`not supplied`表示（#87）、不完全な結果ごとの結論と次の確認先（#88）、attempt記録の追跡手順（#89）、Receipt `FAILED` + Verification `CONFIRMED`の区別（#90）を追加しています。
+  拒否理由も限定表示します。公開済みdev1はこの機能を維持したうえで、target行の`expected_base_sha`表示（#86）、
+  旧形式を含む`not supplied`表示（#87）、不完全な結果ごとの結論と次の確認先（#88）、attempt記録の追跡手順（#89）、
+  Receipt `FAILED` + Verification `CONFIRMED`の区別（#90）を追加しています。
   digest一致は出所・鮮度・完了の認証ではありません。
 * **review記録:** dev0はlive Sessionでrequestを保持し、応答を照合します。
   request bindingはauthority台帳に残りません。
