@@ -1,6 +1,6 @@
 # Mothership
 
-> 公開済みの最新prereleaseは`v0.5.0.dev1`（2026-12-04公開、Core `0.5.0.dev1`、companion `0.3.0.dev1`、adapters `0.1.0.dev1`、Release asset 7点）です。
+> 公開済みの最新prereleaseは`v0.5.0.dev1`（2026-12-04公開、Core `0.5.0.dev1`、companion `0.3.0.dev1`、adapters `0.1.0.dev1`）です。
 > 前のprereleaseは`v0.5.0.dev0`、安定版は`v0.4.2`です。隔離した1件の実証は一般運用の保証ではありません。
 
 [English](README.en.md) · [v0.5.0.dev1 開発版](https://github.com/UMEBOSHIISAN/mothership/releases/tag/v0.5.0.dev1) · [v0.5.0.dev0 開発版](https://github.com/UMEBOSHIISAN/mothership/releases/tag/v0.5.0.dev0) · [v0.4.2 安定版](https://github.com/UMEBOSHIISAN/mothership/releases/tag/v0.4.2) ·
