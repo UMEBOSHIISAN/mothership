@@ -199,7 +199,7 @@ class ReadmeContractTests(unittest.TestCase):
                 "結果の読み方",
                 "クイックスタート",
                 "現在の制約",
-                "現在の参照profile（未公開dev1 source）",
+                "現在の参照profile（dev1）",
                 "責務分担",
                 "PURPOSE",
                 "現在のMothership Core",
@@ -221,7 +221,7 @@ class ReadmeContractTests(unittest.TestCase):
                 "Read a result",
                 "Quick start",
                 "Current limitations",
-                "Current reference profile (unpublished dev1 source)",
+                "Current reference profile (dev1)",
                 "Responsibility split",
                 "PURPOSE",
                 "How the current Mothership Core works",
@@ -247,7 +247,7 @@ class ReadmeContractTests(unittest.TestCase):
     def test_reference_positioning_and_scope_are_explicit(self) -> None:
         for phrase in (
             "人間が全部を抱えず、AIにも全部を明け渡さない。",
-            "公開dev0と未公開dev1の範囲",
+            "公開dev0とdev1の範囲",
             "request bindingはauthority台帳に残りません。",
             "PUT直前には検査しません。",
             "Release assetの`SHA256SUMS`は3 wheelと3 sdist",
@@ -299,7 +299,7 @@ class ReadmeContractTests(unittest.TestCase):
             self.assertIn(phrase, self.text)
 
         for phrase in (
-            "Published dev0 and unpublished dev1 boundaries",
+            "Published dev0 and dev1 boundaries",
             "does not persist request binding",
             "not immediately before PUT",
             "the published wheels do not automatically",
@@ -937,7 +937,7 @@ class SupportingDocumentationTests(unittest.TestCase):
             "mothership_adapters-0.1.0.dev0-py3-none-any.whl",
             "repository-root `SHA256SUMS`",
             "SHA-256 mismatch",
-            "Unpublished v0.5.0.dev1 source candidate",
+            "Published v0.5.0.dev1: three-wheel reader",
             "d0a2622d71a3873871ab9d487ec67ad68892935bf7d652e50d636cb20437f9ce",
             "4f1bbe4a6df615a57b24b8233ad16b50c07a4bd389fdd5f1edaedd1c065895ef",
             "676ab9d7129c1575b6b470e63a3b62489c8bd0866ee6a70dcac518a2afcc64ce",
