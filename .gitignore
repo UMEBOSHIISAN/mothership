@@ -6,3 +6,5 @@ __pycache__/
 dist/
 logs/
 .worktrees/
+*.egg-info/
+build/

@@ -41,7 +41,8 @@ they do not use live GitHub transport or credentials.
 3. Implement the smallest change that makes it pass.
 4. Run `PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tests -v`.
 5. Run `python3 -m mothership verify`, `python3 -m mothership demo`, and `python3 tools/run_evaluation.py`.
-6. Run `git diff --check` and inspect every changed byte before committing.
+6. Run `python3 tools/update_sha256sums.py` to refresh the repository-root `SHA256SUMS`; CI fails when it is stale.
+7. Run `git diff --check` and inspect every changed byte before committing.
 
 Do not weaken a guard or delete a regression test to make a change green.
 

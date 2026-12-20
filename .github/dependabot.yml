@@ -1,7 +1,13 @@
 version: 2
 updates:
   - package-ecosystem: "pip"
-    directory: "/"
+    # The root project has no runtime dependencies; the pinned optional extras
+    # and the asset toolchain live in these subdirectories.
+    directories:
+      - "/"
+      - "/packages/mothership-github"
+      - "/packages/mothership-adapters"
+      - "/assets/readme/source"
     schedule:
       interval: "weekly"
       day: "monday"
