@@ -149,8 +149,8 @@ development venv:
 python -m pip install -e 'packages/mothership-adapters[agents,langgraph,mcp]'
 ```
 
-These extras pin `openai-agents==0.23.1`, `langgraph==1.2.14`, and
-`mcp==2.3.0`. Record the `FETCH_HEAD` and detached `HEAD` values alongside the
+These extras pin `openai-agents==0.28.0`, `langgraph==1.3.5`, and
+`mcp==2.4.0`. Record the `FETCH_HEAD` and detached `HEAD` values alongside the
 test evidence; do not reconstruct a live session from an exported JSON request.
 
 ## Saved reference results
